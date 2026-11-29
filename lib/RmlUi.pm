@@ -321,7 +321,7 @@ sub open_window {
     };
     unless ($ok) {
         my $error = $@;
-        eval { shutdown() };
+        eval { RmlUi::shutdown() };
         die $error;
     }
     return $context;
