@@ -21,18 +21,12 @@ button:hover { background-color: #548ed8; }
 </body></rml>
 }) or die "Document load failed";
 my $count = 0;
-my $displayed_count = 0;
 my $message = $doc->get_element_by_id('message');
 $doc->get_element_by_id('button')->add_event_listener(click => sub {
-    ++$count;
+    RmlUi::defer(sub { $message->set_inner_rml('Clicks: ' . ++$count) });
 });
 $doc->show;
 while ($ctx->process_events) {
-    # Replace DOM content only after native event dispatch has returned.
-    if ($displayed_count != $count) {
-        $message->set_inner_rml('Clicks: ' . $count);
-        $displayed_count = $count;
-    }
     $ctx->update or die "Update failed";
     $ctx->render or die "Render failed";
 }

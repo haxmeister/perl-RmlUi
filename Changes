@@ -19,3 +19,4 @@ Revision history for RmlUi
     - Copy structured shader/filter parameters and balance layer cleanup after callback failures.
 
     - Add experimental native SDL3/OpenGL window backend using upstream renderer and input platform.
+    - Add defer() for safe DOM mutations after native event dispatch.

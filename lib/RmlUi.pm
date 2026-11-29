@@ -15,6 +15,8 @@ my $system_backend;
 our $_host_callback = 0;
 my $next_listener = 0;
 our $_native_depth = 0;
+our $_deferred;
+our $_in_event = 0;
 
 my @renderer_methods = qw(
     compile_geometry render_geometry release_geometry
@@ -89,7 +91,17 @@ sub _system_call {
 sub _invoke_event {
     my ($token, $event) = @_;
     my $callback = $callbacks{$token};
+    local $_in_event = 1;
     $callback->($event) if $callback;
+    return;
+}
+
+# Queue work on the current native call, not on a global event loop.
+sub defer {
+    die "defer expects one CODE reference" unless @_ == 1 && ref($_[0]) eq 'CODE';
+    die "defer requires an active RmlUi event callback"
+        unless $_in_event && !$_host_callback && defined $_deferred;
+    push @$_deferred, $_[0];
     return;
 }
 
@@ -103,8 +115,10 @@ sub _native_call {
     }
     my $list = wantarray;
     my ($result, @result, $ok, $error);
+    my @deferred;
     {
         local $_native_depth = 1;
+        local $_deferred = \@deferred;
         local $@;
         $ok = eval {
             if ($list) { @result = $native->(@args) }
@@ -118,6 +132,9 @@ sub _native_call {
     delete @callbacks{@detached};
     die $error unless $ok;
     die $event_error if defined $event_error;
+    # The native stack has unwound. A deferred callback can now change
+    # the DOM, and any new native dispatch gets its own deferred batch.
+    $_->() for @deferred;
     return $list ? @result : $result;
 }
 
@@ -333,6 +350,8 @@ sub CLONE {
     $_host_callback = 0;
     %callbacks = ();
     $_native_depth = 0;
+    $_deferred = undef;
+    $_in_event = 0;
 }
 
 END {
@@ -399,6 +418,15 @@ to receive native geometry, texture and scissor calls. C<open_window> installs t
 native desktop window. See L<RmlUi::Renderer> for custom backends.
 
 =head1 FUNCTIONS
+
+C<defer($callback)> queues a CODE reference from an event listener to run
+once the outermost native call has finished successfully, before that call
+returns to Perl. This allows structural DOM changes without reentering
+native event dispatch. Deferred callbacks run in registration order and
+may invoke normal RmlUi methods. Nested event dispatches get their own
+batch. If native dispatch or a deferred callback throws, remaining queued
+callbacks are discarded and the exception propagates. C<defer> is only
+available inside event listeners, not renderer or system callbacks.
 
 C<open_window(title =E<gt> 'Example', width =E<gt> 800, height =E<gt> 600)>
 initializes the bundled backend and returns its context. It must be called

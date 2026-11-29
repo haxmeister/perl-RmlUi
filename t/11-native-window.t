@@ -28,10 +28,11 @@ SKIP: {
     ok($ctx->update, 'layout');
     my $target = $doc->get_element_by_id('target');
     my $clicked = 0;
-    $target->add_event_listener(click => sub { ++$clicked });
+    $target->add_event_listener(click => sub {
+        RmlUi::defer(sub { ++$clicked; $target->set_inner_rml('<span id="updated"></span>') });
+    });
     $target->dispatch_event('click');
-    is($clicked, 1, 'click callback records state during dispatch');
-    $target->set_inner_rml('<span id="updated"></span>');
+    is($clicked, 1, 'deferred click callback ran');
     ok($target->get_element_by_id('updated'), 'DOM updated after event dispatch');
     ok($ctx->update, 'layout after DOM change');
     ok($ctx->render, 'present OpenGL frame');

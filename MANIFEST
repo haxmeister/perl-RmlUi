@@ -30,3 +30,4 @@ t/08-renderer.t
 t/09-system.t
 t/10-advanced-renderer.t
 t/11-native-window.t
+t/12-defer.t
