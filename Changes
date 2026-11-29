@@ -5,3 +5,5 @@ Revision history for RmlUi
     - Borrowed element handles with native observer pointers and generation checks.
     - Perl event listeners, event snapshots and synthetic dispatch.
     - Capture callback exceptions and release detached closures outside native calls.
+    - Validate Perl handle identity and reject concurrent interpreter ownership.
+    - Avoid retaining context registry entries across native teardown callbacks.

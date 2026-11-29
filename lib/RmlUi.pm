@@ -190,7 +190,7 @@ if creation fails. Dimensions must be positive; names must not be empty.
 All object handles are borrowed references. Releasing a Perl handle
 does not destroy a native context, document or element. Use C<close>
 explicitly for contexts and documents. C<is_valid> tests handle
-validity. Other methods throw on stale handles. Missing elements,
+validity. Other methods throw on stale or fabricated handles. Missing elements,
 attributes and unknown properties return undef.
 
 =head2 RmlUi::Context
@@ -255,7 +255,8 @@ the enclosing native call returns. Runtime shutdown suppresses callbacks.
 =head1 LIMITATIONS
 
 One interpreter and thread may own the native runtime at a time.
-Handles are not transferable to Perl ithreads. Forking an initialized
+Handles are not transferable to Perl ithreads. A competing interpreter
+cannot initialize the runtime until the owner shuts it down. Forking an initialized
 runtime is unsupported. Real rendering is deferred to later checkpoints. Explicit shutdown is recommended; an END block
 also shuts down the runtime when its owning interpreter exits.
 

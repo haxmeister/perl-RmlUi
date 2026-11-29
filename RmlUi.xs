@@ -3,7 +3,7 @@
 #include <RmlUi/Core/EventListener.h>
 #include <vector>
 #include <unordered_map>
-#include <thread>
+#include <atomic>
 #include <utility>
 
 #include "EXTERN.h"
@@ -37,13 +37,16 @@ struct Handle {
     Rml::String context;
     UV generation;
     Rml::ObserverPtr<Rml::Element> element;
+    SV* referent = nullptr; // borrowed identity; never dereferenced
 };
 
 static HeadlessRenderer renderer;
-static bool initialized = false;
-static std::thread::id owner_thread;
+// The atomic claim prevents concurrent initialization. Only the owning
+// thread can access native maps, callbacks and RmlUi itself.
+static std::atomic<bool> initialized{false};
+static thread_local bool owner_thread = false;
 #ifdef MULTIPLICITY
-static PerlInterpreter* owner_interp = nullptr;
+static thread_local PerlInterpreter* owner_interp = nullptr;
 #endif
 static UV serial = 0;
 static std::unordered_map<Rml::String, UV> contexts;
@@ -54,7 +57,7 @@ static SV* pending_error = nullptr;
 static std::vector<UV> detached_listeners;
 
 static bool owns_runtime(pTHX) {
-    return initialized && owner_thread == std::this_thread::get_id()
+    return owner_thread
 #ifdef MULTIPLICITY
         && owner_interp == aTHX
 #endif
@@ -95,17 +98,28 @@ static UV handle_id(pTHX_ SV* self) {
 
 static SV* wrap(pTHX_ Handle handle, const char* package) {
     const UV id = ++serial;
-    handles.emplace(id, std::move(handle));
     SV* object = newSV(0);
     sv_setref_uv(object, package, id);
-    SvREADONLY_on(SvRV(object));
+    handle.referent = SvRV(object);
+    SvREADONLY_on(handle.referent);
+    handles.emplace(id, std::move(handle));
     return object;
+}
+
+// Validate identity even when a native object has already expired.
+// A copied numeric ID must not allow a forged object to access or
+// destroy another object's registry entry.
+static auto owned_handle_entry(pTHX_ SV* self) -> decltype(handles.begin()) {
+    auto it = handles.find(handle_id(aTHX_ self));
+    if (it == handles.end() || !SvROK(self) || it->second.referent != SvRV(self))
+        return handles.end();
+    return it;
 }
 
 static Handle* find_handle(pTHX_ SV* self) {
     if (!owns_runtime(aTHX))
         return nullptr;
-    auto it = handles.find(handle_id(aTHX_ self));
+    auto it = owned_handle_entry(aTHX_ self);
     if (it == handles.end())
         return nullptr;
     Handle& h = it->second;
@@ -148,12 +162,14 @@ static SV* wrap_element(pTHX_ SV* source, Rml::Element* e, Kind kind) {
     if (!e)
         return newSV(0);
     Handle* h = find_handle(aTHX_ source);
+    if (!h)
+        return newSV(0);
     return wrap(aTHX_ Handle{kind, h->context, h->generation, e->GetObserverPtr()},
         kind == Kind::Document ? "RmlUi::Document" : "RmlUi::Element");
 }
 
 static void require_outside_callback(pTHX) {
-    if (callback_depth)
+    if (owns_runtime(aTHX) && callback_depth)
         croak("RmlUi operation is not allowed during an event callback");
 }
 
@@ -268,10 +284,11 @@ static void shutdown_runtime() {
     Rml::Shutdown();
     detached_listeners.clear();
     shutting_down = false;
-    initialized = false;
+    owner_thread = false;
 #ifdef MULTIPLICITY
     owner_interp = nullptr;
 #endif
+    initialized.store(false);
 }
 
 static void validate_dimensions(pTHX_ int width, int height) {
@@ -295,18 +312,21 @@ version()
 bool
 initialize()
     CODE:
-        if (initialized) {
-            require_runtime(aTHX);
+        if (owns_runtime(aTHX)) {
             RETVAL = true;
         } else {
+            bool unclaimed = false;
+            if (!initialized.compare_exchange_strong(unclaimed, true))
+                croak("RmlUi is already owned by another interpreter");
             Rml::SetRenderInterface(&renderer);
             RETVAL = Rml::Initialise();
             if (RETVAL) {
-                initialized = true;
-                owner_thread = std::this_thread::get_id();
+                owner_thread = true;
 #ifdef MULTIPLICITY
                 owner_interp = aTHX;
 #endif
+            } else {
+                initialized.store(false);
             }
         }
     OUTPUT:
@@ -392,8 +412,11 @@ void
 DESTROY(self)
     SV* self
     CODE:
-        if (owns_runtime(aTHX))
-            handles.erase(handle_id(aTHX_ self));
+        if (owns_runtime(aTHX)) {
+            auto it = owned_handle_entry(aTHX_ self);
+            if (it != handles.end())
+                handles.erase(it);
+        }
 
 MODULE = RmlUi PACKAGE = RmlUi::Context
 
@@ -480,8 +503,11 @@ close(self)
         require_outside_callback(aTHX);
         {
             auto* h = checked(aTHX_ self, Kind::Context);
-            Rml::RemoveContext(h->context);
-            contexts.erase(h->context);
+            // Native destruction may invoke Perl callbacks, which may
+            // release handles. Never retain a registry entry across it.
+            const auto name = h->context;
+            Rml::RemoveContext(name);
+            contexts.erase(name);
         }
 
 MODULE = RmlUi PACKAGE = RmlUi::Document
