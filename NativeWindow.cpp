@@ -3,16 +3,77 @@
 #include "RmlUi_Renderer_GL3.h"
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/FileInterface.h>
 #include <memory>
+#include <vector>
+
+// Private, memory-only decoder. No extra native library is required.
+#define STB_IMAGE_STATIC
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_NO_STDIO
+#define STBI_NO_HDR
+#define STBI_NO_LINEAR
+#define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_BMP
+#define STBI_ONLY_TGA
+#define STBI_ONLY_GIF
+#define STBI_MAX_DIMENSIONS 8192
+#include "third_party/stb_image.h"
 
 namespace {
-// Image decoding is deliberately deferred until a safe general-purpose
-// decoder is integrated. Generated textures (including fonts) work now.
+constexpr size_t max_image_file = 64u * 1024u * 1024u;
+constexpr size_t max_image_pixels = 32u * 1024u * 1024u;
+
+struct OpenImage {
+    Rml::FileInterface* file;
+    Rml::FileHandle handle;
+    ~OpenImage() { if (handle) file->Close(handle); }
+};
+
+bool ValidImageSize(int width, int height) {
+    return width > 0 && height > 0 && width <= STBI_MAX_DIMENSIONS &&
+        height <= STBI_MAX_DIMENSIONS &&
+        size_t(width) * size_t(height) <= max_image_pixels;
+}
+
 class WindowRenderer final : public RenderInterface_GL3 {
 public:
-    Rml::TextureHandle LoadTexture(Rml::Vector2i& size, const Rml::String&) override {
+    Rml::TextureHandle LoadTexture(Rml::Vector2i& size, const Rml::String& source) override {
         size = {0, 0};
-        return {};
+        std::vector<stbi_uc> bytes;
+        {
+            // Respect RmlUi's file interface and its resolved asset paths.
+            auto* file = Rml::GetFileInterface();
+            if (!file) return {};
+            OpenImage input{file, file->Open(source)};
+            if (!input.handle || !file->Seek(input.handle, 0, SEEK_END)) return {};
+            const size_t length = file->Tell(input.handle);
+            if (!length || length > max_image_file ||
+                !file->Seek(input.handle, 0, SEEK_SET)) return {};
+            bytes.resize(length);
+            if (file->Read(bytes.data(), length, input.handle) != length) return {};
+        }
+
+        int width = 0, height = 0, channels = 0;
+        const int length = static_cast<int>(bytes.size());
+        if (!stbi_info_from_memory(bytes.data(), length, &width, &height, &channels) ||
+            !ValidImageSize(width, height)) return {};
+        std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
+            stbi_load_from_memory(bytes.data(), length, &width, &height, &channels, STBI_rgb_alpha),
+            &stbi_image_free);
+        if (!pixels || !ValidImageSize(width, height)) return {};
+
+        // RmlUi blends premultiplied RGBA. stb_image supplies straight RGBA.
+        const size_t length_rgba = size_t(width) * size_t(height) * 4;
+        for (size_t i = 0; i < length_rgba; i += 4) {
+            auto* p = pixels.get() + i;
+            for (int channel = 0; channel < 3; ++channel)
+                p[channel] = static_cast<stbi_uc>((unsigned(p[channel]) * p[3] + 127) / 255);
+        }
+        const auto texture = GenerateTexture({pixels.get(), length_rgba}, {width, height});
+        if (texture) size = {width, height};
+        return texture;
     }
 };
 

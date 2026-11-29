@@ -433,8 +433,9 @@ initializes the bundled backend and returns its context. It must be called
 on the main application thread before any other initialization. Only one
 window and context are supported in this checkpoint. Call the context's
 C<process_events> until it returns false, then C<shutdown>. The context's
-C<render> presents the frame automatically. External image decoding is
-not implemented yet; generated textures and fonts are supported.
+C<render> presents the frame automatically. The bundled backend loads PNG, JPEG, BMP, TGA and GIF (first frame)
+textures from RmlUi's file interface. Use trusted application assets.
+Image files are limited to 64 MiB, 8192 pixels per axis and 32 Mi pixels.
 
 C<version()> returns the linked native library version. C<initialize()>
 and C<shutdown()> are idempotent when called without options.

@@ -2,11 +2,11 @@
 
 Native C++ XS bindings for the RmlUi user interface library.
 
-This is the first development checkpoint of RmlUi 0.01. It provides a headless runtime, contexts, documents, DOM lookup and mutation, and borrowed-object lifetime checks. No window system, graphics backend, or event loop is required. Perl event listeners, copied event snapshots, and safe callback exception propagation are included. Font loading, explicit input processing and layout inspection are available. DOM construction and event propagation controls are available. Application-defined rendering backends are supported through the basic and advanced renderer contract; see RmlUi::Renderer. Optional host system services are supported; see RmlUi::System. Window creation and presentation remain the application's responsibility.
+RmlUi 0.01 is under development. It provides a headless runtime, contexts, documents, DOM lookup and mutation, and borrowed-object lifetime checks. The headless runtime does not require a display or event loop. Perl event listeners, copied event snapshots, and safe callback exception propagation are included. Font loading, explicit input processing and layout inspection are available. DOM construction and event propagation controls are available. Application-defined rendering backends are supported through the basic and advanced renderer contract; see RmlUi::Renderer. Optional host system services are supported; see RmlUi::System. A bundled SDL3/OpenGL backend provides native window creation and presentation.
 
 ## Build and test
 
-Install Alien::RmlUi 0.02 (and its Alien::FreeType dependency), then run:
+Install Alien::RmlUi 0.02 (and its Alien::FreeType dependency) and Alien::SDL3::Native 0.01, then run:
 
 ```sh
 perl Makefile.PL
@@ -20,4 +20,4 @@ MIT license.
 
 ## Native desktop window (experimental)
 
-The bundled SDL3/OpenGL 3.3 backend uses Alien::SDL3::Native and upstream RmlUi 6.3 renderer and platform sources (see LICENSE.RmlUi-backends). Run `perl -Mblib examples/window.pl /path/to/font.ttf 'Font Family'` after building. Run `RMLUI_TEST_WINDOW=1 make test` on a graphical desktop for the native smoke test. One window/context, generated textures and fonts only; external image decoding is not yet available. `initialize()` remains headless or accepts custom interfaces; `open_window()` selects the bundled backend. Call from the main application thread.
+The bundled SDL3/OpenGL 3.3 backend uses Alien::SDL3::Native and upstream RmlUi 6.3 renderer and platform sources (see LICENSE.RmlUi-backends). Run `perl -Mblib examples/window.pl /path/to/font.ttf 'Font Family'` after building. Run `RMLUI_TEST_WINDOW=1 make test` on a graphical desktop for the native smoke test. One window/context. Supports generated textures, fonts, PNG, JPEG, BMP, TGA and GIF (first frame) assets. The private stb_image decoder is included under MIT (see third_party/README.md); use trusted application assets. Files are limited to 64 MiB, each axis to 8192 pixels, and total image size to 32 Mi pixels. `initialize()` remains headless or accepts custom interfaces; `open_window()` selects the bundled backend. Call from the main application thread.
