@@ -127,7 +127,7 @@ static Handle* checked(pTHX_ SV* self, Kind kind) {
     return h;
 }
 
-static Rml::Context* context(pTHX_ SV* self) {
+static Rml::Context* checked_context(pTHX_ SV* self) {
     return Rml::GetContext(checked(aTHX_ self, Kind::Context)->context);
 }
 static Rml::Element* element(pTHX_ SV* self) {
@@ -260,7 +260,7 @@ SV *
 name(self)
     SV* self
     CODE:
-        RETVAL = text_sv(aTHX_ context(aTHX_ self)->GetName());
+        RETVAL = text_sv(aTHX_ checked_context(aTHX_ self)->GetName());
     OUTPUT:
         RETVAL
 
@@ -269,7 +269,7 @@ dimensions(self)
     SV* self
     PPCODE:
         {
-            auto size = context(aTHX_ self)->GetDimensions();
+            auto size = checked_context(aTHX_ self)->GetDimensions();
             EXTEND(SP, 2);
             PUSHs(sv_2mortal(newSViv(size.x)));
             PUSHs(sv_2mortal(newSViv(size.y)));
@@ -282,7 +282,7 @@ set_dimensions(self, width, height)
     int height
     CODE:
         validate_dimensions(aTHX_ width, height);
-        context(aTHX_ self)->SetDimensions({width, height});
+        checked_context(aTHX_ self)->SetDimensions({width, height});
 
 SV *
 load_document(self, path)
@@ -290,7 +290,7 @@ load_document(self, path)
     SV* path
     CODE:
         {
-            auto* ctx = context(aTHX_ self);
+            auto* ctx = checked_context(aTHX_ self);
             RETVAL = wrap_element(aTHX_ self, ctx->LoadDocument(path_string(aTHX_ path)), Kind::Document);
         }
     OUTPUT:
@@ -303,7 +303,7 @@ load_document_from_string(self, rml, source_url = &PL_sv_undef)
     SV* source_url
     CODE:
         {
-            auto* ctx = context(aTHX_ self);
+            auto* ctx = checked_context(aTHX_ self);
             auto source = SvOK(source_url) ? path_string(aTHX_ source_url) : Rml::String();
             RETVAL = wrap_element(aTHX_ self,
                 ctx->LoadDocumentFromMemory(text_string(aTHX_ rml), source), Kind::Document);
@@ -315,7 +315,7 @@ bool
 update(self)
     SV* self
     CODE:
-        RETVAL = context(aTHX_ self)->Update();
+        RETVAL = checked_context(aTHX_ self)->Update();
     OUTPUT:
         RETVAL
 
@@ -323,7 +323,7 @@ bool
 render(self)
     SV* self
     CODE:
-        RETVAL = context(aTHX_ self)->Render();
+        RETVAL = checked_context(aTHX_ self)->Render();
     OUTPUT:
         RETVAL
 
