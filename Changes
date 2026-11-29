@@ -20,3 +20,4 @@ Revision history for RmlUi
 
     - Add experimental native SDL3/OpenGL window backend using upstream renderer and input platform.
     - Add defer() for safe DOM mutations after native event dispatch.
+    - Support bounded native event waits shortened by RmlUi update deadlines.

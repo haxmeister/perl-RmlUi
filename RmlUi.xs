@@ -1066,19 +1066,28 @@ render(self)
         RETVAL
 
 bool
-process_events(self)
+process_events(self, wait_ms = 0)
     SV* self
+    double wait_ms
     CODE:
         require_outside_callback(aTHX);
         {
             auto* context = checked_context(aTHX_ self);
             if (!NativeWindow::Active())
                 croak("process_events requires a native window");
+            if (!std::isfinite(wait_ms) || wait_ms < 0 || wait_ms > 2147483647 ||
+                std::floor(wait_ms) != wait_ms)
+                croak("Event wait must be a nonnegative integer in milliseconds");
+            // RmlUi reports the next animation, caret or layout deadline.
+            // Limit only the first wait; remaining events are drained without blocking.
+            const double delay = context->GetNextUpdateDelay();
+            if (std::isfinite(delay) && delay <= wait_ms / 1000.0)
+                wait_ms = delay > 0 ? std::ceil(delay * 1000.0) : 0;
             RETVAL = true;
             // Bound work per call; propagate Perl callback errors before
             // consuming any more native input.
             for (int i = 0; i < 256 && !pending_error; ++i) {
-                const int result = NativeWindow::Poll(context);
+                const int result = NativeWindow::Poll(context, i == 0 ? static_cast<int>(wait_ms) : 0);
                 if (result < 0) RETVAL = false;
                 if (result <= 0) break;
             }

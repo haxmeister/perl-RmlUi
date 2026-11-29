@@ -15,7 +15,7 @@ ok(!eval { $headless->process_events; 1 }, 'headless has no window event queue')
 RmlUi::shutdown();
 
 SKIP: {
-    skip 'set RMLUI_TEST_WINDOW=1 to exercise an actual desktop window', 11
+    skip 'set RMLUI_TEST_WINDOW=1 to exercise an actual desktop window', 15
         unless $ENV{RMLUI_TEST_WINDOW};
     my $ctx = RmlUi::open_window(title => 'RmlUi native smoke', width => 320, height => 240);
     ok($ctx && $ctx->is_valid, 'native context');
@@ -36,6 +36,10 @@ SKIP: {
     ok($target->get_element_by_id('updated'), 'DOM updated after event dispatch');
     ok($ctx->update, 'layout after DOM change');
     ok($ctx->render, 'present OpenGL frame');
+    ok(!eval { $ctx->process_events(-1); 1 }, 'negative timeout rejected');
+    ok(!eval { $ctx->process_events(0.5); 1 }, 'fractional timeout rejected');
+    ok(!eval { $ctx->process_events(2147483648); 1 }, 'oversized timeout rejected');
+    ok($ctx->process_events(10), 'bounded wait returns while window is open');
     RmlUi::shutdown();
     ok(!$ctx->is_valid, 'shutdown invalidates context');
     ok(RmlUi::initialize(), 'headless after native shutdown');

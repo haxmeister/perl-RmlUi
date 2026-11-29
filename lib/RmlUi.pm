@@ -470,6 +470,14 @@ C<name>, C<dimensions> (two-element list), C<set_dimensions($w, $h)>,
 C<load_document($path)>, C<load_document_from_string($rml, $source_url = '')>,
 C<update>, C<render>, C<close>.
 
+C<process_events($max_wait_ms = 0)> processes up to 256 native window
+events. It returns false when the window requests closure. A positive
+integer timeout allows SDL to sleep until an event arrives or the timeout
+expires; RmlUi's next update deadline can shorten that wait. Only the
+first event may block. Zero preserves nonblocking polling. Call update
+and render before waiting for the next frame. The timeout is a maximum,
+not a guarantee of elapsed time. This method requires a native window.
+
 C<density_independent_pixel_ratio>, C<set_density_independent_pixel_ratio($ratio)>,
 C<next_update_delay> (seconds, possibly infinity), C<focus_element>,
 C<hover_element>, C<is_mouse_interacting>.

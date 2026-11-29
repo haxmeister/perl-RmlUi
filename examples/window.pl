@@ -26,8 +26,8 @@ $doc->get_element_by_id('button')->add_event_listener(click => sub {
     RmlUi::defer(sub { $message->set_inner_rml('Clicks: ' . ++$count) });
 });
 $doc->show;
-while ($ctx->process_events) {
+do {
     $ctx->update or die "Update failed";
     $ctx->render or die "Render failed";
-}
+} while ($ctx->process_events(1000));
 RmlUi::shutdown();

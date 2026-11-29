@@ -8,7 +8,7 @@ bool Active();
 Rml::Vector2i Dimensions();
 float DisplayScale();
 void InstallInterfaces();
-// Returns -1 on quit, 0 when queue empty, 1 after consuming an event.
-int Poll(Rml::Context* context);
+// Returns -1 on quit, 0 when queue empty or timeout elapsed, 1 after consuming an event.
+int Poll(Rml::Context* context, int wait_ms = 0);
 bool Render(Rml::Context* context);
 }

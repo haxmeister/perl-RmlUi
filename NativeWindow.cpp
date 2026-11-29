@@ -105,10 +105,11 @@ float DisplayScale() {
     return scale > 0 ? scale : 1.f;
 }
 
-int Poll(Rml::Context* context) {
+int Poll(Rml::Context* context, int wait_ms) {
     if (!running) return -1;
     SDL_Event event;
-    if (!SDL_PollEvent(&event)) return 0;
+    const bool received = wait_ms > 0 ? SDL_WaitEventTimeout(&event, wait_ms) : SDL_PollEvent(&event);
+    if (!received) return 0;
     if (event.type == SDL_EVENT_QUIT ||
         (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
          event.window.windowID == SDL_GetWindowID(window))) {
