@@ -434,7 +434,9 @@ on the main application thread before any other initialization. Only one
 window and context are supported in this checkpoint. Call the context's
 C<process_events> until it returns false, then C<shutdown>. The context's
 C<render> presents the frame automatically. The bundled backend loads PNG, JPEG, BMP, TGA and GIF (first frame)
-textures from RmlUi's file interface. Use trusted application assets.
+textures from RmlUi's file interface. Include a C<head> element in RML
+documents using relative asset paths: RmlUi 6.3 records the document
+source URL when parsing the head. Use trusted application assets.
 Image files are limited to 64 MiB, 8192 pixels per axis and 32 Mi pixels.
 
 C<version()> returns the linked native library version. C<initialize()>

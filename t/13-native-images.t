@@ -24,7 +24,7 @@ write_file('alpha.png', $png);
 write_file('photo.jpg', $jpeg);
 write_file('broken.png', substr($png, 0, 40));
 my $document = write_file('images.rml', <<'RML');
-<rml><body>
+<rml><head><title>Native images</title></head><body>
 <img id="png" src="alpha.png"/>
 <img id="jpg" src="photo.jpg"/>
 <img id="broken" src="broken.png"/>
