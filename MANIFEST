@@ -42,3 +42,4 @@ t/13-native-images.t
 t/14-application.t
 third_party/README.md
 third_party/stb_image.h
+tools/test-dist.sh

@@ -35,3 +35,7 @@ $app->run;
 ```
 
 `run` renders, waits for input, and closes the runtime when the window closes or `$app->quit` is called. `quit` is safe inside event listeners. Use `$app->close` if abandoning an application before `run`. The underlying context remains accessible through `$app->context`. Try `perl -Mblib examples/application.pl`.
+
+## Release verification (Unix)
+
+From the repository root, run `RMLUI_TEST_WINDOW=1 sh tools/test-dist.sh` on a graphical desktop. Omit `RMLUI_TEST_WINDOW` for a headless test. The script generates the CPAN tarball, builds and tests it in a temporary directory, installs it into a temporary prefix, and loads the installed modules and fonts outside the source tree. It does not install RmlUi globally or upload anything. The tarball remains in the repository root for release.
