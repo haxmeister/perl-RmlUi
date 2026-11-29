@@ -1,4 +1,5 @@
 #include <RmlUi/Core.h>
+#include "NativeWindow.h"
 #include <RmlUi/Core/ObserverPtr.h>
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/SystemInterface.h>
@@ -727,6 +728,7 @@ static SV* shutdown_runtime() {
     handles.clear();
     contexts.clear();
     Rml::Shutdown();
+    NativeWindow::Close();
     detached_listeners.clear();
     shutting_down = false;
     owner_thread = false;
@@ -789,6 +791,54 @@ initialize(use_renderer = false, use_system = false)
     OUTPUT:
         RETVAL
 
+void
+_initialize_window(title, width, height, resizable)
+    SV* title
+    int width
+    int height
+    bool resizable
+    CODE:
+        validate_dimensions(aTHX_ width, height);
+        if (initialized)
+            croak("RmlUi is already initialized");
+        {
+            SV* failure = nullptr;
+            {
+                const auto name = text_string(aTHX_ title);
+                if (name.find('\0') != Rml::String::npos) {
+                    failure = newSVpv("Window title contains a NUL byte", 0);
+                } else {
+                    bool unclaimed = false;
+                    if (!initialized.compare_exchange_strong(unclaimed, true)) {
+                        failure = newSVpv("RmlUi is already owned by another interpreter", 0);
+                    } else {
+                        Rml::String error;
+                        if (!NativeWindow::Open(name.c_str(), width, height, resizable, error)) {
+                            initialized.store(false);
+                            failure = text_sv(aTHX_ error);
+                        } else {
+                            NativeWindow::InstallInterfaces();
+                            if (Rml::Initialise()) {
+                                owner_thread = true;
+#ifdef MULTIPLICITY
+                                owner_interp = aTHX;
+#endif
+                            } else {
+                                Rml::SetRenderInterface(nullptr);
+                                Rml::SetSystemInterface(nullptr);
+                                Rml::SetTextInputHandler(nullptr);
+                                NativeWindow::Close();
+                                initialized.store(false);
+                                failure = newSVpv("RmlUi initialization failed", 0);
+                            }
+                        }
+                    }
+                }
+            }
+            if (failure)
+                croak_sv(sv_2mortal(failure));
+        }
+
 bool
 is_initialized()
     CODE:
@@ -830,11 +880,20 @@ create_context(name, width, height)
         validate_dimensions(aTHX_ width, height);
         {
             auto n = text_string(aTHX_ name);
-            if (n.empty() || contexts.count(n) || !Rml::CreateContext(n, {width, height})) {
+            auto size = Rml::Vector2i(width, height);
+            if (NativeWindow::Active()) {
+                if (!contexts.empty())
+                    croak("The native window supports one context");
+                const auto pixels = NativeWindow::Dimensions();
+                if (pixels.x > 0 && pixels.y > 0) size = pixels;
+            }
+            if (n.empty() || contexts.count(n) || !Rml::CreateContext(n, size)) {
                 RETVAL = newSV(0);
             } else {
                 const UV generation = ++serial;
                 contexts.emplace(n, generation);
+                if (NativeWindow::Active())
+                    Rml::GetContext(n)->SetDensityIndependentPixelRatio(NativeWindow::DisplayScale());
                 RETVAL = wrap(aTHX_ Handle{Kind::Context, n, generation, {}}, "RmlUi::Context");
             }
         }
@@ -999,7 +1058,31 @@ render(self)
     SV* self
     CODE:
         require_outside_callback(aTHX);
-        RETVAL = checked_context(aTHX_ self)->Render();
+        {
+            auto* context = checked_context(aTHX_ self);
+            RETVAL = NativeWindow::Active() ? NativeWindow::Render(context) : context->Render();
+        }
+    OUTPUT:
+        RETVAL
+
+bool
+process_events(self)
+    SV* self
+    CODE:
+        require_outside_callback(aTHX);
+        {
+            auto* context = checked_context(aTHX_ self);
+            if (!NativeWindow::Active())
+                croak("process_events requires a native window");
+            RETVAL = true;
+            // Bound work per call; propagate Perl callback errors before
+            // consuming any more native input.
+            for (int i = 0; i < 256 && !pending_error; ++i) {
+                const int result = NativeWindow::Poll(context);
+                if (result < 0) RETVAL = false;
+                if (result <= 0) break;
+            }
+        }
     OUTPUT:
         RETVAL
 

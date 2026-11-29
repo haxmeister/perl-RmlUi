@@ -1,0 +1,35 @@
+use strict;
+use warnings;
+use Test::More;
+use RmlUi;
+
+ok(RmlUi->can('open_window'), 'native window entry point');
+for my $args ([width => 0], [bogus => 1], [height => 2147483648]) {
+    ok(!eval { RmlUi::open_window(@$args); 1 }, 'invalid window option rejected');
+}
+ok(!RmlUi::is_initialized(), 'validation leaves runtime unclaimed');
+ok(RmlUi::initialize(), 'headless still works');
+ok(!eval { RmlUi::open_window(); 1 }, 'cannot replace live backend');
+my $headless = RmlUi::create_context('test', 10, 10);
+ok(!eval { $headless->process_events; 1 }, 'headless has no window event queue');
+RmlUi::shutdown();
+
+SKIP: {
+    skip 'set RMLUI_TEST_WINDOW=1 to exercise an actual desktop window', 8
+        unless $ENV{RMLUI_TEST_WINDOW};
+    my $ctx = RmlUi::open_window(title => 'RmlUi native smoke', width => 320, height => 240);
+    ok($ctx && $ctx->is_valid, 'native context');
+    my @size = $ctx->dimensions;
+    ok($size[0] > 0 && $size[1] > 0, 'physical window size');
+    my $doc = $ctx->load_document_from_string('<rml><body style="background-color: #345678"><div style="display:block;width:100px;height:100px;background-color:#ffffff"/></body></rml>');
+    ok($doc, 'native document');
+    $doc->show;
+    ok($ctx->process_events, 'poll native events');
+    ok($ctx->update, 'layout');
+    ok($ctx->render, 'present OpenGL frame');
+    RmlUi::shutdown();
+    ok(!$ctx->is_valid, 'shutdown invalidates context');
+    ok(RmlUi::initialize(), 'headless after native shutdown');
+    RmlUi::shutdown();
+}
+done_testing;

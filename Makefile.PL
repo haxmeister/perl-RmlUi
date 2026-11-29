@@ -3,12 +3,21 @@ use warnings;
 use Config;
 use ExtUtils::MakeMaker;
 use Alien::RmlUi 0.02;
+use Alien::SDL3::Native 0.01;
 
 my $cxx = $ENV{CXX} || 'c++';
 my $cflags = Alien::RmlUi->cflags;
 my $libs = Alien::RmlUi->libs;
 die "Alien::RmlUi did not provide compiler/linker flags\n"
     unless defined $cflags && length $cflags && defined $libs && length $libs;
+
+my $sdl_cflags = Alien::SDL3::Native->cflags;
+my $sdl_libs = Alien::SDL3::Native->libs;
+die "Alien::SDL3::Native did not provide compiler/linker flags\n"
+    unless defined $sdl_cflags && defined $sdl_libs && length $sdl_libs;
+$cflags .= " $sdl_cflags -DRMLUI_SDL_VERSION_MAJOR=3";
+$libs .= " $sdl_libs";
+$libs .= ' -ldl' if $^O eq 'linux' || $^O eq 'freebsd';
 
 WriteMakefile(
     NAME => 'RmlUi',
@@ -20,9 +29,11 @@ WriteMakefile(
     CONFIGURE_REQUIRES => {
         'ExtUtils::MakeMaker' => '7.12',
         'Alien::RmlUi' => '0.02',
+        'Alien::SDL3::Native' => '0.01',
     },
-    PREREQ_PM => { 'Alien::RmlUi' => '0.02' },
+    PREREQ_PM => { 'Alien::RmlUi' => '0.02', 'Alien::SDL3::Native' => '0.01' },
     TEST_REQUIRES => { 'Test::More' => '0.98' },
+    OBJECT => '$(BASEEXT)$(OBJ_EXT) NativeWindow$(OBJ_EXT) RmlUi_Renderer_GL3$(OBJ_EXT) RmlUi_Platform_SDL$(OBJ_EXT)',
     CC => $cxx,
     LD => $cxx,
     CCFLAGS => "$Config{ccflags} -std=c++17 $cflags",

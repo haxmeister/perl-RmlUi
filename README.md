@@ -17,3 +17,7 @@ make test
 A C++17 compiler is required. Set CXX to select a compatible compiler. See the RmlUi POD for the API and current limitations.
 
 MIT license.
+
+## Native desktop window (experimental)
+
+The bundled SDL3/OpenGL 3.3 backend uses Alien::SDL3::Native and upstream RmlUi 6.3 renderer and platform sources (see LICENSE.RmlUi-backends). Run `perl -Mblib examples/window.pl /path/to/font.ttf 'Font Family'` after building. Run `RMLUI_TEST_WINDOW=1 make test` on a graphical desktop for the native smoke test. One window/context, generated textures and fonts only; external image decoding is not yet available. `initialize()` remains headless or accepts custom interfaces; `open_window()` selects the bundled backend. Call from the main application thread.

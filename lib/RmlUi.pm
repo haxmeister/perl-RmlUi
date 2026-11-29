@@ -190,6 +190,7 @@ sub _dispatch {
         RmlUi::Context::load_document
         RmlUi::Context::load_document_from_string
         RmlUi::Context::update
+        RmlUi::Context::process_events
         RmlUi::Context::render
         RmlUi::Context::close
         RmlUi::Document::show
@@ -292,6 +293,40 @@ sub _dispatch {
     };
 }
 
+# The ordinary desktop entry point. The lower-level initialize() remains
+# headless unless the caller supplies its own interfaces.
+sub open_window {
+    die "RmlUi cannot be entered from a host callback" if $_host_callback;
+    die "RmlUi is already initialized" if is_initialized();
+    die "Expected named window options" if @_ % 2;
+    my %options = (title => 'RmlUi', width => 800, height => 600, resizable => 1);
+    my %seen;
+    while (@_) {
+        my ($key, $value) = splice @_, 0, 2;
+        die "Unknown or duplicate window option"
+            unless defined $key && !ref($key) && exists $options{$key} && !$seen{$key}++;
+        $options{$key} = $value;
+    }
+    for my $key (qw(width height)) {
+        die "Invalid window $key" unless defined $options{$key} && !ref($options{$key}) &&
+            $options{$key} =~ /\A[0-9]+\z/ && $options{$key} > 0 && $options{$key} <= 2147483647;
+    }
+    die "Invalid window title" unless defined $options{title} && !ref($options{title});
+    _initialize_window($options{title}, $options{width}, $options{height}, $options{resizable} ? 1 : 0);
+    my $context;
+    my $ok = eval {
+        $context = create_context('main', $options{width}, $options{height})
+            or die "Native context creation failed";
+        1;
+    };
+    unless ($ok) {
+        my $error = $@;
+        eval { shutdown() };
+        die $error;
+    }
+    return $context;
+}
+
 sub CLONE {
     $render_backend = undef;
     $system_backend = undef;
@@ -360,10 +395,18 @@ RmlUi - Native Perl bindings for RmlUi
 Low-level, renderer-neutral and event-loop-neutral bindings for RmlUi.
 By default the binding installs a no-op renderer and uses RmlUi's
 default system and file interfaces. Supply a renderer object at initialization
-to receive native geometry, texture and scissor calls. RmlUi itself does not
-open windows or present frames. See L<RmlUi::Renderer>.
+to receive native geometry, texture and scissor calls. C<open_window> installs the bundled SDL3/OpenGL 3.3 backend and opens a
+native desktop window. See L<RmlUi::Renderer> for custom backends.
 
 =head1 FUNCTIONS
+
+C<open_window(title =E<gt> 'Example', width =E<gt> 800, height =E<gt> 600)>
+initializes the bundled backend and returns its context. It must be called
+on the main application thread before any other initialization. Only one
+window and context are supported in this checkpoint. Call the context's
+C<process_events> until it returns false, then C<shutdown>. The context's
+C<render> presents the frame automatically. External image decoding is
+not implemented yet; generated textures and fonts are supported.
 
 C<version()> returns the linked native library version. C<initialize()>
 and C<shutdown()> are idempotent when called without options.
