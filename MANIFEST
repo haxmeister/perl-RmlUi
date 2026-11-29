@@ -19,3 +19,4 @@ lib/RmlUi/Renderer.pm
 t/08-renderer.t
 lib/RmlUi/System.pm
 t/09-system.t
+t/10-advanced-renderer.t

@@ -22,6 +22,17 @@ my @renderer_methods = qw(
     enable_scissor_region set_scissor_region
 );
 
+my @renderer_groups = (
+    [qw(enable_clip_mask render_to_clip_mask)],
+    [qw(push_layer composite_layers pop_layer)],
+    [qw(compile_filter release_filter)],
+    [qw(compile_shader render_shader release_shader)],
+);
+my %renderer_creates = map { $_ => 1 } qw(
+    compile_geometry generate_texture push_layer save_layer_as_texture
+    save_layer_as_mask_image compile_filter compile_shader
+);
+
 sub _render_call {
     my ($method, @args) = @_;
     local $_host_callback = 1;
@@ -31,7 +42,7 @@ sub _render_call {
     my $backend = $render_backend;
     local $_native_depth = 1;
     die "No RmlUi renderer installed" unless defined $backend;
-    return 1 if $method eq 'set_transform' && !$backend->can($method);
+    return 0 unless $backend->can($method);
     my $value = $backend->$method(@args);
     if ($method eq 'load_texture') {
         return undef unless defined $value;
@@ -46,8 +57,7 @@ sub _render_call {
         }
         return \@dims;
     }
-    return $value ? 1 : 0
-        if $method eq 'compile_geometry' || $method eq 'generate_texture';
+    return $value ? 1 : 0 if $renderer_creates{$method};
     return 1;
 }
 
@@ -226,6 +236,20 @@ sub _dispatch {
             for my $method (@renderer_methods) {
                 die "Renderer is missing $method" unless $backend->can($method);
             }
+            for my $group (@renderer_groups) {
+                my @provided = grep { $backend->can($_) } @$group;
+                die "Incomplete renderer method group: @$group"
+                    if @provided && @provided != @$group;
+            }
+            if ($backend->can('compile_filter') ||
+                $backend->can('save_layer_as_texture') ||
+                $backend->can('save_layer_as_mask_image')) {
+                die "Renderer filters and layer snapshots require layer methods"
+                    unless $backend->can('push_layer');
+            }
+            die "save_layer_as_mask_image requires release_filter"
+                if $backend->can('save_layer_as_mask_image') &&
+                    !$backend->can('release_filter');
         }
         die "System interface must be an object"
             if defined $system && !blessed($system);

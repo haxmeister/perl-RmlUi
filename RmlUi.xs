@@ -7,6 +7,7 @@
 #include <cmath>
 #include <initializer_list>
 #include <RmlUi/Core/Matrix4.h>
+#include <RmlUi/Core/DecorationTypes.h>
 #include <vector>
 #include <unordered_map>
 #include <atomic>
@@ -315,8 +316,68 @@ static bool is_dom_child(Rml::Element* parent, Rml::Element* child) {
 
 // The adapter allocates IDs; the backend stores its own resources by ID.
 // No GPU handles or native data pointers cross the Perl boundary.
+static SV* number_array(pTHX_ std::initializer_list<double> values) {
+    AV* array = newAV();
+    for (double value : values)
+        av_push(array, newSVnv(value));
+    return newRV_noinc(reinterpret_cast<SV*>(array));
+}
+
+static SV* render_parameter(pTHX_ const Rml::Variant& value) {
+    switch (value.GetType()) {
+        case Rml::Variant::INT64:
+            return newSViv(value.GetReference<int64_t>());
+        case Rml::Variant::UINT64:
+            return newSVuv(value.GetReference<uint64_t>());
+        case Rml::Variant::VECTOR2: {
+            const auto& v = value.GetReference<Rml::Vector2f>();
+            return number_array(aTHX_ {v.x, v.y});
+        }
+        case Rml::Variant::VECTOR3: {
+            const auto& v = value.GetReference<Rml::Vector3f>();
+            return number_array(aTHX_ {v.x, v.y, v.z});
+        }
+        case Rml::Variant::VECTOR4: {
+            const auto& v = value.GetReference<Rml::Vector4f>();
+            return number_array(aTHX_ {v.x, v.y, v.z, v.w});
+        }
+        case Rml::Variant::COLOURB: {
+            const auto& c = value.GetReference<Rml::Colourb>();
+            return number_array(aTHX_ {double(c.red), double(c.green), double(c.blue), double(c.alpha)});
+        }
+        case Rml::Variant::COLOURF: {
+            const auto& c = value.GetReference<Rml::Colourf>();
+            return number_array(aTHX_ {c.red, c.green, c.blue, c.alpha});
+        }
+        case Rml::Variant::COLORSTOPLIST: {
+            AV* stops = newAV();
+            for (const auto& stop : value.GetReference<Rml::ColorStopList>()) {
+                HV* row = newHV();
+                hv_stores(row, "color", number_array(aTHX_ {
+                    double(stop.color.red), double(stop.color.green),
+                    double(stop.color.blue), double(stop.color.alpha)}));
+                hv_stores(row, "position", newSVnv(stop.position.number));
+                hv_stores(row, "unit", newSVuv(static_cast<UV>(stop.position.unit)));
+                av_push(stops, newRV_noinc(reinterpret_cast<SV*>(row)));
+            }
+            return newRV_noinc(reinterpret_cast<SV*>(stops));
+        }
+        default:
+            return event_value(aTHX_ value);
+    }
+}
+
+static SV* render_parameters(pTHX_ const Rml::Dictionary& parameters) {
+    HV* hash = newHV();
+    for (const auto& pair : parameters)
+        hv_store_ent(hash, sv_2mortal(text_sv(aTHX_ pair.first)),
+            render_parameter(aTHX_ pair.second), 0);
+    return newRV_noinc(reinterpret_cast<SV*>(hash));
+}
+
 class PerlRenderer final : public Rml::RenderInterface {
     UV next_id = 0;
+    std::vector<UV> layers;
 
     bool invoke(const char* method, std::initializer_list<SV*> args,
         bool cleanup = false, Rml::Vector2i* dimensions = nullptr) {
@@ -430,7 +491,7 @@ public:
 
     void EnableScissorRegion(bool enable) override {
         dTHX;
-        invoke("enable_scissor_region", {newSViv(enable)});
+        invoke("enable_scissor_region", {newSViv(enable)}, !enable);
     }
 
     void SetScissorRegion(Rml::Rectanglei region) override {
@@ -450,7 +511,95 @@ public:
             SvREFCNT_dec(data);
             data = newRV_noinc(reinterpret_cast<SV*>(matrix));
         }
-        invoke("set_transform", {data});
+        invoke("set_transform", {data}, !transform);
+    }
+
+    void EnableClipMask(bool enable) override {
+        dTHX;
+        invoke("enable_clip_mask", {newSViv(enable)}, !enable);
+    }
+
+    void RenderToClipMask(Rml::ClipMaskOperation operation,
+        Rml::CompiledGeometryHandle geometry, Rml::Vector2f translation) override {
+        dTHX;
+        invoke("render_to_clip_mask", {newSViv(static_cast<int>(operation)),
+            newSVuv(geometry), newSVnv(translation.x), newSVnv(translation.y)});
+    }
+
+    Rml::LayerHandle PushLayer() override {
+        dTHX;
+        const UV id = ++next_id;
+        const UV active = invoke("push_layer", {newSVuv(id)}) ? id : 0;
+        // RmlUi balances every push with a pop even for its default
+        // unsupported-layer handle (zero). Only pop successful backend pushes.
+        layers.push_back(active);
+        return active;
+    }
+
+    void CompositeLayers(Rml::LayerHandle source, Rml::LayerHandle destination,
+        Rml::BlendMode blend, Rml::Span<const Rml::CompiledFilterHandle> filters) override {
+        dTHX;
+        AV* ids = newAV();
+        for (auto filter : filters)
+            av_push(ids, newSVuv(filter));
+        invoke("composite_layers", {newSVuv(source), newSVuv(destination),
+            newSViv(static_cast<int>(blend)), newRV_noinc(reinterpret_cast<SV*>(ids))});
+    }
+
+    void PopLayer() override {
+        dTHX;
+        if (layers.empty())
+            return;
+        const UV id = layers.back();
+        layers.pop_back();
+        if (id)
+            invoke("pop_layer", {newSVuv(id)}, true);
+    }
+
+    Rml::TextureHandle SaveLayerAsTexture() override {
+        dTHX;
+        const UV id = ++next_id;
+        return invoke("save_layer_as_texture", {newSVuv(id)}) ? id : 0;
+    }
+
+    Rml::CompiledFilterHandle SaveLayerAsMaskImage() override {
+        dTHX;
+        const UV id = ++next_id;
+        return invoke("save_layer_as_mask_image", {newSVuv(id)}) ? id : 0;
+    }
+
+    Rml::CompiledFilterHandle CompileFilter(const Rml::String& name,
+        const Rml::Dictionary& parameters) override {
+        dTHX;
+        const UV id = ++next_id;
+        return invoke("compile_filter", {newSVuv(id), text_sv(aTHX_ name),
+            render_parameters(aTHX_ parameters)}) ? id : 0;
+    }
+
+    void ReleaseFilter(Rml::CompiledFilterHandle filter) override {
+        dTHX;
+        invoke("release_filter", {newSVuv(filter)}, true);
+    }
+
+    Rml::CompiledShaderHandle CompileShader(const Rml::String& name,
+        const Rml::Dictionary& parameters) override {
+        dTHX;
+        const UV id = ++next_id;
+        return invoke("compile_shader", {newSVuv(id), text_sv(aTHX_ name),
+            render_parameters(aTHX_ parameters)}) ? id : 0;
+    }
+
+    void RenderShader(Rml::CompiledShaderHandle shader,
+        Rml::CompiledGeometryHandle geometry, Rml::Vector2f translation,
+        Rml::TextureHandle texture) override {
+        dTHX;
+        invoke("render_shader", {newSVuv(shader), newSVuv(geometry),
+            newSVnv(translation.x), newSVnv(translation.y), newSVuv(texture)});
+    }
+
+    void ReleaseShader(Rml::CompiledShaderHandle shader) override {
+        dTHX;
+        invoke("release_shader", {newSVuv(shader)}, true);
     }
 };
 
