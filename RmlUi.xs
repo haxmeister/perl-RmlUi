@@ -1,5 +1,7 @@
 #include <RmlUi/Core.h>
 #include <RmlUi/Core/ObserverPtr.h>
+#include <RmlUi/Core/EventListener.h>
+#include <vector>
 #include <unordered_map>
 #include <thread>
 #include <utility>
@@ -46,6 +48,10 @@ static PerlInterpreter* owner_interp = nullptr;
 static UV serial = 0;
 static std::unordered_map<Rml::String, UV> contexts;
 static std::unordered_map<UV, Handle> handles;
+static unsigned callback_depth = 0;
+static bool shutting_down = false;
+static SV* pending_error = nullptr;
+static std::vector<UV> detached_listeners;
 
 static bool owns_runtime(pTHX) {
     return initialized && owner_thread == std::this_thread::get_id()
@@ -146,11 +152,122 @@ static SV* wrap_element(pTHX_ SV* source, Rml::Element* e, Kind kind) {
         kind == Kind::Document ? "RmlUi::Document" : "RmlUi::Element");
 }
 
+static void require_outside_callback(pTHX) {
+    if (callback_depth)
+        croak("RmlUi operation is not allowed during an event callback");
+}
+
+class PerlListener;
+static std::unordered_map<UV, PerlListener*> listeners;
+
+// Event objects are snapshots, never borrowed Event pointers.
+static SV* event_element(pTHX_ const Rml::String& name, UV generation, Rml::Element* e) {
+    if (!e)
+        return newSV(0);
+    auto* doc = e->GetOwnerDocument();
+    if (!doc || !doc->GetParentNode())
+        return newSV(0);
+    const Kind kind = e == doc ? Kind::Document : Kind::Element;
+    return wrap(aTHX_ Handle{kind, name, generation, e->GetObserverPtr()},
+        kind == Kind::Document ? "RmlUi::Document" : "RmlUi::Element");
+}
+
+static SV* event_value(pTHX_ const Rml::Variant& value) {
+    switch (value.GetType()) {
+        case Rml::Variant::BOOL: return newSViv(value.Get<bool>() ? 1 : 0);
+        case Rml::Variant::BYTE: return newSVuv(value.Get<Rml::byte>());
+        case Rml::Variant::CHAR: return newSViv(value.Get<char>());
+        case Rml::Variant::INT: return newSViv(value.Get<int>());
+        case Rml::Variant::UINT: return newSVuv(value.Get<unsigned int>());
+        case Rml::Variant::FLOAT: return newSVnv(value.Get<float>());
+        case Rml::Variant::DOUBLE: return newSVnv(value.Get<double>());
+        case Rml::Variant::STRING: return text_sv(aTHX_ value.Get<Rml::String>());
+        // Do not expose pointer-valued or complex native variants.
+        default: return newSV(0);
+    }
+}
+
+class PerlListener final : public Rml::EventListener {
+public:
+    UV token;
+    Rml::String context_name;
+    UV generation;
+    Rml::String type;
+    bool capture;
+    Rml::Element* attached;
+
+    PerlListener(UV id, const Handle& h, Rml::String event_type,
+        bool in_capture, Rml::Element* e)
+        : token(id), context_name(h.context), generation(h.generation),
+          type(std::move(event_type)), capture(in_capture), attached(e) {}
+
+    void OnDetach(Rml::Element*) override {
+        listeners.erase(token);
+        detached_listeners.push_back(token);
+        // No Perl refcounts are changed from inside native teardown.
+        delete this;
+    }
+
+    void ProcessEvent(Rml::Event& event) override {
+        if (shutting_down || pending_error)
+            return;
+#ifdef MULTIPLICITY
+        dTHXa(owner_interp);
+#else
+        dTHX;
+#endif
+        dSP;
+        ENTER;
+        SAVETMPS;
+        HV* snapshot = newHV();
+        hv_stores(snapshot, "type", text_sv(aTHX_ event.GetType()));
+        const char* phase = "none";
+        switch (event.GetPhase()) {
+            case Rml::EventPhase::Capture: phase = "capture"; break;
+            case Rml::EventPhase::Target: phase = "target"; break;
+            case Rml::EventPhase::Bubble: phase = "bubble"; break;
+            default: break;
+        }
+        hv_stores(snapshot, "phase", newSVpv(phase, 0));
+        hv_stores(snapshot, "target",
+            event_element(aTHX_ context_name, generation, event.GetTargetElement()));
+        hv_stores(snapshot, "current_target",
+            event_element(aTHX_ context_name, generation, event.GetCurrentElement()));
+        HV* parameters = newHV();
+        for (const auto& pair : event.GetParameters()) {
+            hv_store_ent(parameters, sv_2mortal(text_sv(aTHX_ pair.first)),
+                event_value(aTHX_ pair.second), 0);
+        }
+        hv_stores(snapshot, "parameters", newRV_noinc(reinterpret_cast<SV*>(parameters)));
+        PUSHMARK(SP);
+        XPUSHs(sv_2mortal(newSVuv(token)));
+        XPUSHs(sv_2mortal(newRV_noinc(reinterpret_cast<SV*>(snapshot))));
+        PUTBACK;
+        ++callback_depth;
+        // The callback may remove this listener. Do not access any members
+        // after calling Perl: OnDetach may already have deleted this object.
+        call_pv("RmlUi::_invoke_event", G_DISCARD | G_EVAL);
+        SPAGAIN;
+        if (SvROK(ERRSV) || SvTRUE(ERRSV)) {
+            if (!pending_error)
+                pending_error = newSVsv(ERRSV);
+            sv_setsv(ERRSV, &PL_sv_undef);
+        }
+        PUTBACK;
+        FREETMPS;
+        LEAVE;
+        --callback_depth;
+    }
+};
+
 static void shutdown_runtime() {
+    shutting_down = true;
     // Drop all observer references before RmlUi shuts down its pools.
     handles.clear();
     contexts.clear();
     Rml::Shutdown();
+    detached_listeners.clear();
+    shutting_down = false;
     initialized = false;
 #ifdef MULTIPLICITY
     owner_interp = nullptr;
@@ -207,6 +324,7 @@ shutdown()
     CODE:
         if (initialized) {
             require_runtime(aTHX);
+            require_outside_callback(aTHX);
             shutdown_runtime();
         }
 
@@ -223,6 +341,7 @@ create_context(name, width, height)
     int height
     CODE:
         require_runtime(aTHX);
+        require_outside_callback(aTHX);
         validate_dimensions(aTHX_ width, height);
         {
             auto n = text_string(aTHX_ name);
@@ -233,6 +352,28 @@ create_context(name, width, height)
                 contexts.emplace(n, generation);
                 RETVAL = wrap(aTHX_ Handle{Kind::Context, n, generation, {}}, "RmlUi::Context");
             }
+        }
+    OUTPUT:
+        RETVAL
+
+void
+_take_detached_listeners()
+    PPCODE:
+        if (owns_runtime(aTHX)) {
+            EXTEND(SP, detached_listeners.size());
+            for (UV token : detached_listeners)
+                PUSHs(sv_2mortal(newSVuv(token)));
+            detached_listeners.clear();
+        }
+
+SV *
+_take_event_error()
+    CODE:
+        RETVAL = newSV(0);
+        if (owns_runtime(aTHX) && pending_error) {
+            SvREFCNT_dec(RETVAL);
+            RETVAL = pending_error;
+            pending_error = nullptr;
         }
     OUTPUT:
         RETVAL
@@ -281,6 +422,7 @@ set_dimensions(self, width, height)
     int width
     int height
     CODE:
+        require_outside_callback(aTHX);
         validate_dimensions(aTHX_ width, height);
         checked_context(aTHX_ self)->SetDimensions({width, height});
 
@@ -289,6 +431,7 @@ load_document(self, path)
     SV* self
     SV* path
     CODE:
+        require_outside_callback(aTHX);
         {
             auto* ctx = checked_context(aTHX_ self);
             RETVAL = wrap_element(aTHX_ self, ctx->LoadDocument(path_string(aTHX_ path)), Kind::Document);
@@ -302,6 +445,7 @@ load_document_from_string(self, rml, source_url = &PL_sv_undef)
     SV* rml
     SV* source_url
     CODE:
+        require_outside_callback(aTHX);
         {
             auto* ctx = checked_context(aTHX_ self);
             auto source = SvOK(source_url) ? path_string(aTHX_ source_url) : Rml::String();
@@ -315,6 +459,7 @@ bool
 update(self)
     SV* self
     CODE:
+        require_outside_callback(aTHX);
         RETVAL = checked_context(aTHX_ self)->Update();
     OUTPUT:
         RETVAL
@@ -323,6 +468,7 @@ bool
 render(self)
     SV* self
     CODE:
+        require_outside_callback(aTHX);
         RETVAL = checked_context(aTHX_ self)->Render();
     OUTPUT:
         RETVAL
@@ -331,6 +477,7 @@ void
 close(self)
     SV* self
     CODE:
+        require_outside_callback(aTHX);
         {
             auto* h = checked(aTHX_ self, Kind::Context);
             Rml::RemoveContext(h->context);
@@ -343,18 +490,21 @@ void
 show(self)
     SV* self
     CODE:
+        require_outside_callback(aTHX);
         document(aTHX_ self)->Show();
 
 void
 hide(self)
     SV* self
     CODE:
+        require_outside_callback(aTHX);
         document(aTHX_ self)->Hide();
 
 void
 close(self)
     SV* self
     CODE:
+        require_outside_callback(aTHX);
         document(aTHX_ self)->Close();
 
 MODULE = RmlUi PACKAGE = RmlUi::Element
@@ -414,6 +564,7 @@ set_attribute(self, name, value)
     SV* name
     SV* value
     CODE:
+        require_outside_callback(aTHX);
         {
             auto* e = element(aTHX_ self);
             e->SetAttribute(text_string(aTHX_ name), text_string(aTHX_ value));
@@ -424,6 +575,7 @@ remove_attribute(self, name)
     SV* self
     SV* name
     CODE:
+        require_outside_callback(aTHX);
         {
             auto* e = element(aTHX_ self);
             e->RemoveAttribute(text_string(aTHX_ name));
@@ -478,7 +630,72 @@ set_inner_rml(self, rml)
     SV* self
     SV* rml
     CODE:
+        require_outside_callback(aTHX);
         {
             auto* e = element(aTHX_ self);
             e->SetInnerRML(text_string(aTHX_ rml));
         }
+
+
+void
+_add_event_listener(self, type, token, capture = false)
+    SV* self
+    SV* type
+    UV token
+    bool capture
+    CODE:
+        require_outside_callback(aTHX);
+        {
+            auto* h = checked(aTHX_ self, Kind::Element);
+            auto* e = h->element.get();
+            auto name = text_string(aTHX_ type);
+            if (!name.empty() && !listeners.count(token)) {
+                auto* listener = new PerlListener(token, *h, std::move(name), capture, e);
+                listeners.emplace(token, listener);
+                e->AddEventListener(listener->type, listener, capture);
+            }
+        }
+        if (!listeners.count(token))
+            croak("Invalid RmlUi event listener");
+
+bool
+remove_event_listener(self, token)
+    SV* self
+    UV token
+    CODE:
+        {
+            auto* e = element(aTHX_ self);
+            auto it = listeners.find(token);
+            RETVAL = it != listeners.end() && it->second->attached == e;
+            if (RETVAL) {
+                auto* listener = it->second;
+                // RemoveEventListener calls OnDetach, which deletes listener.
+                auto type = listener->type;
+                e->RemoveEventListener(type, listener, listener->capture);
+            }
+        }
+    OUTPUT:
+        RETVAL
+
+bool
+_dispatch_event(self, type, parameters)
+    SV* self
+    SV* type
+    HV* parameters
+    CODE:
+        require_outside_callback(aTHX);
+        {
+            auto* e = element(aTHX_ self);
+            auto name = text_string(aTHX_ type);
+            Rml::Dictionary values;
+            hv_iterinit(parameters);
+            while (HE* entry = hv_iternext(parameters)) {
+                SV* key = hv_iterkeysv(entry);
+                SV* value = hv_iterval(parameters, entry);
+                values.emplace(text_string(aTHX_ key),
+                    Rml::Variant(text_string(aTHX_ value)));
+            }
+            RETVAL = e->DispatchEvent(name, values);
+        }
+    OUTPUT:
+        RETVAL

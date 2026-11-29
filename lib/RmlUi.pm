@@ -7,7 +7,119 @@ use XSLoader;
 our $VERSION = '0.01';
 XSLoader::load(__PACKAGE__, $VERSION);
 
-END { RmlUi::_shutdown_at_end() if defined &RmlUi::_shutdown_at_end }
+my %callbacks;
+my $next_listener = 0;
+our $_native_depth = 0;
+
+sub _invoke_event {
+    my ($token, $event) = @_;
+    my $callback = $callbacks{$token};
+    $callback->($event) if $callback;
+    return;
+}
+
+# Callback exceptions are caught by XS and propagated only after the
+# outermost native call has finished. Detached closures are released
+# here too, so user destructors never run inside native OnDetach.
+sub _native_call {
+    my ($native, @args) = @_;
+    if ($_native_depth) {
+        return $native->(@args);
+    }
+    my ($result, $ok, $error);
+    {
+        local $_native_depth = 1;
+        local $@;
+        $ok = eval { $result = $native->(@args); 1 };
+        $error = $@ unless $ok;
+    }
+    my $event_error = _take_event_error();
+    my @detached = _take_detached_listeners();
+    delete @callbacks{@detached};
+    die $error unless $ok;
+    die $event_error if defined $event_error;
+    return $result;
+}
+
+sub _add_listener {
+    my ($self, $type, $callback, $capture) = @_;
+    die "Expected a nonempty event name" unless defined $type && !ref($type) && length($type);
+    die "Expected a CODE reference" unless ref($callback) eq 'CODE';
+    my $token = ++$next_listener;
+    $callbacks{$token} = $callback;
+    my ($ok, $error);
+    {
+        local $@;
+        $ok = eval {
+            _native_call(\&RmlUi::Element::_add_event_listener, $self, "$type", $token, $capture ? 1 : 0);
+            1;
+        };
+        $error = $@ unless $ok;
+    }
+    unless ($ok) {
+        delete $callbacks{$token};
+        die $error;
+    }
+    return $token;
+}
+
+sub _dispatch {
+    my ($self, $type, $params) = @_;
+    die "Expected a nonempty event name" unless defined $type && !ref($type) && length($type);
+    $params = {} unless defined $params;
+    die "Expected a hash reference" unless ref($params) eq 'HASH';
+    my %values;
+    for my $key (keys %$params) {
+        my $value = $params->{$key};
+        die "Event parameters must be defined scalars" unless defined $value && !ref($value);
+        $values{$key} = "$value";
+    }
+    return _native_call(\&RmlUi::Element::_dispatch_event, $self, "$type", \%values);
+}
+
+# Install the native-call boundary for operations that can emit events or
+# detach listeners. Pure getters remain direct XS calls.
+{
+    no strict 'refs';
+    no warnings 'redefine';
+    for my $name (qw(
+        RmlUi::create_context
+        RmlUi::Context::set_dimensions
+        RmlUi::Context::load_document
+        RmlUi::Context::load_document_from_string
+        RmlUi::Context::update
+        RmlUi::Context::render
+        RmlUi::Context::close
+        RmlUi::Document::show
+        RmlUi::Document::hide
+        RmlUi::Document::close
+        RmlUi::Element::set_attribute
+        RmlUi::Element::remove_attribute
+        RmlUi::Element::set_property
+        RmlUi::Element::remove_property
+        RmlUi::Element::set_inner_rml
+        RmlUi::Element::remove_event_listener
+    )) {
+        my $native = \&{$name};
+        *{$name} = sub { _native_call($native, @_) };
+    }
+    my $shutdown = \&RmlUi::shutdown;
+    *RmlUi::shutdown = sub {
+        $shutdown->();
+        %callbacks = ();
+        return;
+    };
+}
+
+sub CLONE {
+    %callbacks = ();
+    $_native_depth = 0;
+}
+
+END {
+    RmlUi::_shutdown_at_end() if defined &RmlUi::_shutdown_at_end;
+    %callbacks = ();
+}
 
 package RmlUi::_Handle;
 
@@ -19,6 +131,8 @@ our @ISA = ('RmlUi::_Handle');
 
 package RmlUi::Element;
 our @ISA = ('RmlUi::_Handle');
+sub add_event_listener { RmlUi::_add_listener(@_) }
+sub dispatch_event { RmlUi::_dispatch(@_) }
 
 package RmlUi::Document;
 our @ISA = ('RmlUi::Element');
@@ -60,8 +174,7 @@ RmlUi - Native Perl bindings for RmlUi
 Low-level, renderer-neutral and event-loop-neutral bindings for RmlUi.
 The first implementation installs a no-op renderer and uses RmlUi's
 default system and file interfaces. It does not open windows or display
-pixels. Rendering backend integration and Perl event callbacks are not
-yet implemented.
+pixels. Rendering backend integration is not yet implemented.
 
 =head1 FUNCTIONS
 
@@ -104,12 +217,46 @@ Strings containing markup or DOM values are Perl character strings;
 the binding converts them to UTF-8 for RmlUi. File paths are passed
 as Perl's underlying byte representation.
 
+=head1 EVENT LISTENERS
+
+    my $token = $element->add_event_listener('click', sub {
+        my ($event) = @_;
+        print $event->{type}, "\n";
+        $event->{current_target}->set_property('color', 'red');
+    });
+
+    $element->dispatch_event('click', { button => 0 });
+    $element->remove_event_listener($token);
+
+C<add_event_listener($type, $callback, $capture = 0)> returns a numeric
+listener token. The element retains the callback until removal, native
+element destruction, or runtime shutdown. Removing a listener returns
+true if it was attached to that element. A listener can remove itself.
+
+Callbacks receive a hash reference with C<type>, C<phase> (capture,
+target or bubble), C<target>, C<current_target> (checked element handles,
+or undef if no live document owns the element), and C<parameters> (a
+copied hash of supported scalar values; unsupported native types are
+undef). The snapshot may outlive the event. Synthetic event parameters
+are strings in this checkpoint. C<dispatch_event> returns the native
+propagation result.
+
+Callback exceptions are rethrown after the outermost native operation
+finishes, including operations such as document close. Additional Perl
+listeners are skipped after the first exception. The native operation
+may already have completed and is not rolled back.
+
+Callbacks may read DOM state, change CSS properties, and remove
+listeners. Structural DOM changes, attribute changes, document/context
+lifecycle operations, recursive event dispatch, and listener addition
+are rejected during callbacks in this checkpoint. Perform these after
+the enclosing native call returns. Runtime shutdown suppresses callbacks.
+
 =head1 LIMITATIONS
 
 One interpreter and thread may own the native runtime at a time.
 Handles are not transferable to Perl ithreads. Forking an initialized
-runtime is unsupported. Native callbacks and real rendering are deferred
-to later checkpoints. Explicit shutdown is recommended; an END block
+runtime is unsupported. Real rendering is deferred to later checkpoints. Explicit shutdown is recommended; an END block
 also shuts down the runtime when its owning interpreter exits.
 
 =head1 LICENSE

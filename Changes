@@ -3,3 +3,5 @@ Revision history for RmlUi
 0.01 (unreleased)
     - Initial headless C++ XS runtime, context, document and DOM bindings.
     - Borrowed element handles with native observer pointers and generation checks.
+    - Perl event listeners, event snapshots and synthetic dispatch.
+    - Capture callback exceptions and release detached closures outside native calls.
