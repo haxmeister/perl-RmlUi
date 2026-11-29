@@ -92,15 +92,24 @@ ok(!defined $weak, 'backend reference released');
 my $bad = Local::Renderer->new;
 RmlUi::initialize(renderer => $bad);
 my $c = RmlUi::create_context('release', 100, 100);
-my $d = $c->load_document_from_string(
-    '<rml><body><div style="width:20px;height:20px;background-color:red"/></body></rml>');
+# Use the same explicit layout as the successful rendering case above.
+# A shutdown exception test is meaningful only if native geometry exists.
+my $d = $c->load_document_from_string(q{
+<rml><head><style>
+body { width: 100px; height: 100px; }
+#box { width: 40px; height: 30px; background-color: red; }
+</style></head><body><div id="box"/></body></rml>
+});
 $d->show;
-$c->update;
-$c->render;
+ok($c->update, 'shutdown fixture update');
+ok($c->render, 'shutdown fixture render');
+ok(keys %{$bad->{geometry}}, 'shutdown fixture has live compiled geometry');
+my $released_before = $bad->{releases};
 $bad->{fail_release} = 1;
 ok(!eval { RmlUi::shutdown(); 1 }, 'shutdown release exception rethrown');
 is($@, "release failure\n", 'shutdown error preserved');
 ok(!RmlUi::is_initialized(), 'shutdown completed despite error');
+ok($bad->{releases} > $released_before, 'shutdown actually called release_geometry');
 is(scalar keys %{$bad->{geometry}}, 0, 'release completed');
 ok(RmlUi::initialize(), 'headless reinitialization');
 RmlUi::shutdown();
