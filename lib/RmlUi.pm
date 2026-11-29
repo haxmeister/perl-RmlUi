@@ -111,6 +111,11 @@ sub _dispatch {
         RmlUi::Element::set_property
         RmlUi::Element::remove_property
         RmlUi::Element::set_inner_rml
+        RmlUi::Element::append_element
+        RmlUi::Element::insert_element_before
+        RmlUi::Element::append_text
+        RmlUi::Element::move_child
+        RmlUi::Element::remove_child
         RmlUi::Element::remove_event_listener
     )) {
         my $native = \&{$name};
@@ -258,6 +263,29 @@ C<client_size>, C<scroll_size>, C<scroll_offset> (two-element lists),
 C<set_scroll_offset($x, $y)>. Update the context before inspecting layout.
 Focus, blur and scroll changes are not allowed during callbacks.
 
+=head2 DOM construction
+
+    my $row = $element->append_element('div');
+    $row->set_attribute('class', 'row');
+    $row->append_text('Plain text, not markup');
+    $element->insert_element_before('div', $row);
+
+C<parent_element>, C<child_count>, C<child($index)> inspect the DOM.
+Child indices are zero-based; absent children return undef. The parent
+of a document is not exposed.
+
+C<append_element($tag)>, C<insert_element_before($tag, $child)>,
+C<append_text($text)> create and attach native elements in one operation.
+They return borrowed handles (or undef on creation failure).
+
+C<move_child($child, $before = undef)> moves an existing element into
+this parent in the same document, optionally before a direct child.
+Existing handles remain valid. C<remove_child($child)> destroys a
+direct DOM child and its descendants, invalidating their handles; it
+returns false when the element is not a direct DOM child.
+Moves across documents and cycles are rejected. Structural operations
+are forbidden inside event callbacks.
+
 =head1 EVENT LISTENERS
 
     my $token = $element->add_event_listener('click', sub {
@@ -274,11 +302,14 @@ listener token. The element retains the callback until removal, native
 element destruction, or runtime shutdown. Removing a listener returns
 true if it was attached to that element. A listener can remove itself.
 
-Callbacks receive a hash reference with C<type>, C<phase> (capture,
+Callbacks receive a blessed RmlUi::Event hash reference with C<type>, C<phase> (capture,
 target or bubble), C<target>, C<current_target> (checked element handles,
 or undef if no live document owns the element), and C<parameters> (a
 copied hash of supported scalar values; unsupported native types are
-undef). The snapshot may outlive the event. Synthetic event parameters
+undef). The snapshot may outlive the event. During its callback only, call
+C<is_interruptible>, C<stop_propagation> or C<stop_immediate_propagation>
+on the event object. C<is_active> reports whether these methods are
+currently available; calling them on an expired snapshot throws. Synthetic event parameters
 are strings in this checkpoint. C<dispatch_event> returns the native
 propagation result.
 

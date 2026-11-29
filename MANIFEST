@@ -13,3 +13,5 @@ t/03-events.t
 t/04-ownership.t
 lib/RmlUi/Input.pm
 t/05-input-layout.t
+t/06-dom-construction.t
+t/07-event-propagation.t

@@ -9,3 +9,5 @@ Revision history for RmlUi
     - Avoid retaining context registry entries across native teardown callbacks.
     - Load native font faces and expose keyboard, text and mouse input.
     - Add focus, hover, density, update delay, and layout/scroll inspection.
+    - Add attached DOM construction, traversal, moves and subtree removal.
+    - Expose scoped event propagation controls without leaking native event pointers.

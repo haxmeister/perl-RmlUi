@@ -55,6 +55,8 @@ static UV serial = 0;
 static std::unordered_map<Rml::String, UV> contexts;
 static std::unordered_map<UV, Handle> handles;
 static unsigned callback_depth = 0;
+static Rml::Event* active_event = nullptr;
+static SV* active_event_snapshot = nullptr;
 static bool shutting_down = false;
 static SV* pending_error = nullptr;
 static std::vector<UV> detached_listeners;
@@ -260,8 +262,14 @@ public:
         hv_stores(snapshot, "parameters", newRV_noinc(reinterpret_cast<SV*>(parameters)));
         PUSHMARK(SP);
         XPUSHs(sv_2mortal(newSVuv(token)));
-        XPUSHs(sv_2mortal(newRV_noinc(reinterpret_cast<SV*>(snapshot))));
+        SV* event_object = sv_2mortal(newRV_noinc(reinterpret_cast<SV*>(snapshot)));
+        sv_bless(event_object, gv_stashpv("RmlUi::Event", GV_ADD));
+        XPUSHs(event_object);
         PUTBACK;
+        auto* previous_event = active_event;
+        auto* previous_snapshot = active_event_snapshot;
+        active_event = &event;
+        active_event_snapshot = reinterpret_cast<SV*>(snapshot);
         ++callback_depth;
         // The callback may remove this listener. Do not access any members
         // after calling Perl: OnDetach may already have deleted this object.
@@ -272,12 +280,28 @@ public:
                 pending_error = newSVsv(ERRSV);
             sv_setsv(ERRSV, &PL_sv_undef);
         }
+        active_event = previous_event;
+        active_event_snapshot = previous_snapshot;
         PUTBACK;
         FREETMPS;
         LEAVE;
         --callback_depth;
     }
 };
+
+static Rml::Event* checked_event(pTHX_ SV* self) {
+    if (!owns_runtime(aTHX) || !active_event || !SvROK(self) ||
+        SvRV(self) != active_event_snapshot)
+        croak("RmlUi event is not active");
+    return active_event;
+}
+
+static bool is_dom_child(Rml::Element* parent, Rml::Element* child) {
+    for (int i = 0; i < parent->GetNumChildren(); ++i)
+        if (parent->GetChild(i) == child)
+            return true;
+    return false;
+}
 
 static void shutdown_runtime() {
     shutting_down = true;
@@ -991,3 +1015,169 @@ set_scroll_offset(self, x, y)
             e->SetScrollLeft(x);
             e->SetScrollTop(y);
         }
+
+
+SV *
+parent_element(self)
+    SV* self
+    CODE:
+        {
+            auto* h = checked(aTHX_ self, Kind::Element);
+            RETVAL = event_element(aTHX_ h->context, h->generation,
+                h->element->GetParentNode());
+        }
+    OUTPUT:
+        RETVAL
+
+int
+child_count(self)
+    SV* self
+    CODE:
+        RETVAL = element(aTHX_ self)->GetNumChildren();
+    OUTPUT:
+        RETVAL
+
+SV *
+child(self, index)
+    SV* self
+    int index
+    CODE:
+        {
+            auto* e = element(aTHX_ self);
+            RETVAL = index >= 0 && index < e->GetNumChildren()
+                ? wrap_element(aTHX_ self, e->GetChild(index), Kind::Element)
+                : newSV(0);
+        }
+    OUTPUT:
+        RETVAL
+
+SV *
+append_element(self, tag)
+    SV* self
+    SV* tag
+    CODE:
+        require_outside_callback(aTHX);
+        {
+            auto* e = element(aTHX_ self);
+            auto node = e->GetOwnerDocument()->CreateElement(text_string(aTHX_ tag));
+            RETVAL = node ? wrap_element(aTHX_ self,
+                e->AppendChild(std::move(node)), Kind::Element) : newSV(0);
+        }
+    OUTPUT:
+        RETVAL
+
+SV *
+insert_element_before(self, tag, before)
+    SV* self
+    SV* tag
+    SV* before
+    CODE:
+        require_outside_callback(aTHX);
+        {
+            auto* e = element(aTHX_ self);
+            auto* adjacent = element(aTHX_ before);
+            if (!is_dom_child(e, adjacent))
+                croak("Reference element must be a direct DOM child");
+            auto node = e->GetOwnerDocument()->CreateElement(text_string(aTHX_ tag));
+            RETVAL = node ? wrap_element(aTHX_ self,
+                e->InsertBefore(std::move(node), adjacent), Kind::Element) : newSV(0);
+        }
+    OUTPUT:
+        RETVAL
+
+SV *
+append_text(self, text)
+    SV* self
+    SV* text
+    CODE:
+        require_outside_callback(aTHX);
+        {
+            auto* e = element(aTHX_ self);
+            auto node = e->GetOwnerDocument()->CreateTextNode(text_string(aTHX_ text));
+            RETVAL = node ? wrap_element(aTHX_ self,
+                e->AppendChild(std::move(node)), Kind::Element) : newSV(0);
+        }
+    OUTPUT:
+        RETVAL
+
+void
+move_child(self, child, before = &PL_sv_undef)
+    SV* self
+    SV* child
+    SV* before
+    CODE:
+        require_outside_callback(aTHX);
+        {
+            auto* dest = element(aTHX_ self);
+            auto* node = element(aTHX_ child);
+            auto* source = node->GetParentNode();
+            auto* adjacent = SvOK(before) ? element(aTHX_ before) : nullptr;
+            if (node == node->GetOwnerDocument() || !source ||
+                !is_dom_child(source, node))
+                croak("Only attached DOM children can be moved");
+            if (node->GetOwnerDocument() != dest->GetOwnerDocument())
+                croak("Cannot move elements between documents");
+            if (adjacent && !is_dom_child(dest, adjacent))
+                croak("Reference element must be a direct DOM child");
+            for (auto* ancestor = dest; ancestor; ancestor = ancestor->GetParentNode())
+                if (ancestor == node)
+                    croak("Cannot move an element into its own subtree");
+            if (node != adjacent) {
+                auto owned = source->RemoveChild(node);
+                if (owned) {
+                    if (adjacent)
+                        dest->InsertBefore(std::move(owned), adjacent);
+                    else
+                        dest->AppendChild(std::move(owned));
+                }
+            }
+        }
+
+bool
+remove_child(self, child)
+    SV* self
+    SV* child
+    CODE:
+        require_outside_callback(aTHX);
+        {
+            auto* e = element(aTHX_ self);
+            auto* node = element(aTHX_ child);
+            RETVAL = is_dom_child(e, node);
+            if (RETVAL) {
+                // The returned ElementPtr destroys the detached subtree.
+                auto removed = e->RemoveChild(node);
+            }
+        }
+    OUTPUT:
+        RETVAL
+
+MODULE = RmlUi PACKAGE = RmlUi::Event
+
+bool
+is_active(self)
+    SV* self
+    CODE:
+        RETVAL = owns_runtime(aTHX) && active_event && SvROK(self)
+            && SvRV(self) == active_event_snapshot;
+    OUTPUT:
+        RETVAL
+
+bool
+is_interruptible(self)
+    SV* self
+    CODE:
+        RETVAL = checked_event(aTHX_ self)->IsInterruptible();
+    OUTPUT:
+        RETVAL
+
+void
+stop_propagation(self)
+    SV* self
+    CODE:
+        checked_event(aTHX_ self)->StopPropagation();
+
+void
+stop_immediate_propagation(self)
+    SV* self
+    CODE:
+        checked_event(aTHX_ self)->StopImmediatePropagation();
