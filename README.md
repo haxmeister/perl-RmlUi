@@ -2,7 +2,7 @@
 
 Native C++ XS bindings for the RmlUi user interface library.
 
-RmlUi 0.01 is under development. It provides a headless runtime, contexts, documents, DOM lookup and mutation, and borrowed-object lifetime checks. The headless runtime does not require a display or event loop. Perl event listeners, copied event snapshots, and safe callback exception propagation are included. Font loading, explicit input processing and layout inspection are available. DOM construction and event propagation controls are available. Application-defined rendering backends are supported through the basic and advanced renderer contract; see RmlUi::Renderer. Optional host system services are supported; see RmlUi::System. A bundled SDL3/OpenGL backend provides native window creation and presentation.
+RmlUi 0.01 provides native desktop and headless UI support. The bindings provide contexts, documents, DOM lookup and mutation, and borrowed-object lifetime checks. The headless runtime does not require a display or event loop. Perl event listeners, copied event snapshots, and safe callback exception propagation are included. Font loading, explicit input processing and layout inspection are available. DOM construction and event propagation controls are available. Application-defined rendering backends are supported through the basic and advanced renderer contract; see RmlUi::Renderer. Optional host system services are supported; see RmlUi::System. A bundled SDL3/OpenGL backend provides native window creation and presentation.
 
 ## Build and test
 
@@ -14,9 +14,9 @@ make
 make test
 ```
 
-A C++17 compiler is required. Set CXX to select a compatible compiler. See the RmlUi POD for the API and current limitations.
+A C++17 compiler is required. The initial release has been tested on Linux, including a clean distribution build, installation and native window rendering. Windows and macOS have not yet been verified. Native windows require a working SDL3 video backend and OpenGL 3.3 support; headless tests do not require a display. Set CXX to select a compatible compiler. See the RmlUi POD for the API and current limitations.
 
-MIT license.
+Binding and backend code: MIT license. Bundled fonts: SIL Open Font License 1.1 (see `lib/RmlUi/fonts/LICENSE.txt`).
 
 ## Native desktop window (experimental)
 

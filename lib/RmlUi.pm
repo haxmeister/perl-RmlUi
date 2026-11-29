@@ -429,7 +429,7 @@ For lower-level control or a custom backend:
     $element->set_property('color', '#ffffff');
     $doc->show;
     $context->update;
-    $context->render; # headless in this checkpoint
+    $context->render; # headless without a renderer
 
     $doc->close;
     $context->update;
@@ -459,7 +459,7 @@ available inside event listeners, not renderer or system callbacks.
 C<open_window(title =E<gt> 'Example', width =E<gt> 800, height =E<gt> 600)>
 initializes the bundled backend and returns its context. It must be called
 on the main application thread before any other initialization. Only one
-window and context are supported in this checkpoint. By default, the
+window and context are supported by the bundled backend in version 0.01. By default, the
 bundled LatoLatin regular, bold, italic and bold-italic faces are loaded
 and the context root supplies LatoLatin as its inherited font family.
 Documents can override the font-family in RCSS, and additional fonts

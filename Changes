@@ -1,6 +1,7 @@
 Revision history for RmlUi
 
-0.01 (unreleased)
+0.01  2026-11-29
+    - First public release, targeting RmlUi 6.3.
     - Initial headless C++ XS runtime, context, document and DOM bindings.
     - Borrowed element handles with native observer pointers and generation checks.
     - Perl event listeners, event snapshots and synthetic dispatch.
@@ -17,7 +18,6 @@ Revision history for RmlUi
     - Preserve native defaults, reject host reentry and defer system callback errors.
     - Expose advanced rendering callbacks for clip masks, layers, snapshots, filters and shaders.
     - Copy structured shader/filter parameters and balance layer cleanup after callback failures.
-
     - Add experimental native SDL3/OpenGL window backend using upstream renderer and input platform.
     - Add defer() for safe DOM mutations after native event dispatch.
     - Support bounded native event waits shortened by RmlUi update deadlines.
