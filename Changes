@@ -7,3 +7,5 @@ Revision history for RmlUi
     - Capture callback exceptions and release detached closures outside native calls.
     - Validate Perl handle identity and reject concurrent interpreter ownership.
     - Avoid retaining context registry entries across native teardown callbacks.
+    - Load native font faces and expose keyboard, text and mouse input.
+    - Add focus, hover, density, update delay, and layout/scroll inspection.

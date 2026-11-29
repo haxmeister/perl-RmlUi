@@ -84,6 +84,19 @@ sub _dispatch {
     no warnings 'redefine';
     for my $name (qw(
         RmlUi::create_context
+        RmlUi::load_font_face
+        RmlUi::Context::set_density_independent_pixel_ratio
+        RmlUi::Context::process_mouse_move
+        RmlUi::Context::process_mouse_button_down
+        RmlUi::Context::process_mouse_button_up
+        RmlUi::Context::process_mouse_wheel
+        RmlUi::Context::process_mouse_leave
+        RmlUi::Context::process_key_down
+        RmlUi::Context::process_key_up
+        RmlUi::Context::process_text_input
+        RmlUi::Element::focus
+        RmlUi::Element::blur
+        RmlUi::Element::set_scroll_offset
         RmlUi::Context::set_dimensions
         RmlUi::Context::load_document
         RmlUi::Context::load_document_from_string
@@ -185,6 +198,10 @@ the calling interpreter owns the initialized runtime.
 C<create_context($name, $width, $height)> returns a context or undef
 if creation fails. Dimensions must be positive; names must not be empty.
 
+C<load_font_face($path, $fallback = 0, $face_index = 0)> loads a font
+file through RmlUi's file interface. Returns true on success. Load
+fonts after initialization and before laying out documents with text.
+
 =head1 OBJECTS
 
 All object handles are borrowed references. Releasing a Perl handle
@@ -198,6 +215,24 @@ attributes and unknown properties return undef.
 C<name>, C<dimensions> (two-element list), C<set_dimensions($w, $h)>,
 C<load_document($path)>, C<load_document_from_string($rml, $source_url = '')>,
 C<update>, C<render>, C<close>.
+
+C<density_independent_pixel_ratio>, C<set_density_independent_pixel_ratio($ratio)>,
+C<next_update_delay> (seconds, possibly infinity), C<focus_element>,
+C<hover_element>, C<is_mouse_interacting>.
+
+Input methods: C<process_mouse_move($x, $y, $modifiers = 0)>,
+C<process_mouse_button_down($button, $modifiers = 0)>,
+C<process_mouse_button_up($button, $modifiers = 0)>,
+C<process_mouse_wheel($x, $y, $modifiers = 0)>,
+C<process_mouse_leave>, C<process_key_down($key, $modifiers = 0)>,
+C<process_key_up($key, $modifiers = 0)>, C<process_text_input($text)>.
+
+Mouse buttons are 0 (left), 1 (right), 2 (middle). Key and modifier
+constants are available from L<RmlUi::Input>. Native input results are
+returned unchanged: for mouse movement/buttons/leave, true means the
+mouse is not interacting with RmlUi; for key/text/wheel, the result is
+the native propagation result. Send input explicitly from your own backend.
+Input methods must not be called recursively from an event callback.
 
 =head2 RmlUi::Document
 
@@ -216,6 +251,12 @@ C<get_inner_rml>, C<set_inner_rml($rml)>.
 Strings containing markup or DOM values are Perl character strings;
 the binding converts them to UTF-8 for RmlUi. File paths are passed
 as Perl's underlying byte representation.
+
+C<focus($visible = 0)>, C<blur>, C<bounding_box> (x, y, width,
+height of the untransformed main border box in context coordinates),
+C<client_size>, C<scroll_size>, C<scroll_offset> (two-element lists),
+C<set_scroll_offset($x, $y)>. Update the context before inspecting layout.
+Focus, blur and scroll changes are not allowed during callbacks.
 
 =head1 EVENT LISTENERS
 

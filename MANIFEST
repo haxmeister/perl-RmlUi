@@ -11,3 +11,5 @@ t/01-dom.t
 t/02-lifetime.t
 t/03-events.t
 t/04-ownership.t
+lib/RmlUi/Input.pm
+t/05-input-layout.t

@@ -1,6 +1,9 @@
 #include <RmlUi/Core.h>
 #include <RmlUi/Core/ObserverPtr.h>
 #include <RmlUi/Core/EventListener.h>
+#include <RmlUi/Core/Input.h>
+#include <RmlUi/Core/Box.h>
+#include <cmath>
 #include <vector>
 #include <unordered_map>
 #include <atomic>
@@ -398,6 +401,21 @@ _take_event_error()
     OUTPUT:
         RETVAL
 
+bool
+load_font_face(path, fallback = false, face_index = 0)
+    SV* path
+    bool fallback
+    int face_index
+    CODE:
+        require_runtime(aTHX);
+        require_outside_callback(aTHX);
+        if (face_index < 0)
+            croak("Font face index must be nonnegative");
+        RETVAL = Rml::LoadFontFace(path_string(aTHX_ path), fallback,
+            Rml::Style::FontWeight::Auto, face_index);
+    OUTPUT:
+        RETVAL
+
 MODULE = RmlUi PACKAGE = RmlUi::_Handle
 
 bool
@@ -509,6 +527,173 @@ close(self)
             Rml::RemoveContext(name);
             contexts.erase(name);
         }
+
+double
+density_independent_pixel_ratio(self)
+    SV* self
+    CODE:
+        RETVAL = checked_context(aTHX_ self)->GetDensityIndependentPixelRatio();
+    OUTPUT:
+        RETVAL
+
+void
+set_density_independent_pixel_ratio(self, ratio)
+    SV* self
+    float ratio
+    CODE:
+        require_outside_callback(aTHX);
+        if (!std::isfinite(ratio) || ratio <= 0)
+            croak("Density-independent pixel ratio must be finite and positive");
+        checked_context(aTHX_ self)->SetDensityIndependentPixelRatio(ratio);
+
+double
+next_update_delay(self)
+    SV* self
+    CODE:
+        RETVAL = checked_context(aTHX_ self)->GetNextUpdateDelay();
+    OUTPUT:
+        RETVAL
+
+bool
+is_mouse_interacting(self)
+    SV* self
+    CODE:
+        RETVAL = checked_context(aTHX_ self)->IsMouseInteracting();
+    OUTPUT:
+        RETVAL
+
+SV *
+focus_element(self)
+    SV* self
+    CODE:
+        {
+            auto* h = checked(aTHX_ self, Kind::Context);
+            RETVAL = event_element(aTHX_ h->context, h->generation,
+                checked_context(aTHX_ self)->GetFocusElement());
+        }
+    OUTPUT:
+        RETVAL
+
+SV *
+hover_element(self)
+    SV* self
+    CODE:
+        {
+            auto* h = checked(aTHX_ self, Kind::Context);
+            RETVAL = event_element(aTHX_ h->context, h->generation,
+                checked_context(aTHX_ self)->GetHoverElement());
+        }
+    OUTPUT:
+        RETVAL
+
+bool
+process_mouse_move(self, x, y, modifiers = 0)
+    SV* self
+    int x
+    int y
+    int modifiers
+    CODE:
+        require_outside_callback(aTHX);
+        if (modifiers < 0 || modifiers > 127)
+            croak("Invalid RmlUi modifier mask");
+        RETVAL = checked_context(aTHX_ self)->ProcessMouseMove(x, y, modifiers);
+    OUTPUT:
+        RETVAL
+
+bool
+process_mouse_button_down(self, button, modifiers = 0)
+    SV* self
+    int button
+    int modifiers
+    CODE:
+        require_outside_callback(aTHX);
+        if (button < 0 || button > 2)
+            croak("Mouse button must be 0, 1 or 2");
+        if (modifiers < 0 || modifiers > 127)
+            croak("Invalid RmlUi modifier mask");
+        RETVAL = checked_context(aTHX_ self)->ProcessMouseButtonDown(button, modifiers);
+    OUTPUT:
+        RETVAL
+
+bool
+process_mouse_button_up(self, button, modifiers = 0)
+    SV* self
+    int button
+    int modifiers
+    CODE:
+        require_outside_callback(aTHX);
+        if (button < 0 || button > 2)
+            croak("Mouse button must be 0, 1 or 2");
+        if (modifiers < 0 || modifiers > 127)
+            croak("Invalid RmlUi modifier mask");
+        RETVAL = checked_context(aTHX_ self)->ProcessMouseButtonUp(button, modifiers);
+    OUTPUT:
+        RETVAL
+
+bool
+process_mouse_wheel(self, x, y, modifiers = 0)
+    SV* self
+    float x
+    float y
+    int modifiers
+    CODE:
+        require_outside_callback(aTHX);
+        if (!std::isfinite(x) || !std::isfinite(y))
+            croak("Mouse wheel deltas must be finite");
+        if (modifiers < 0 || modifiers > 127)
+            croak("Invalid RmlUi modifier mask");
+        RETVAL = checked_context(aTHX_ self)->ProcessMouseWheel(Rml::Vector2f{x, y}, modifiers);
+    OUTPUT:
+        RETVAL
+
+bool
+process_mouse_leave(self)
+    SV* self
+    CODE:
+        require_outside_callback(aTHX);
+        RETVAL = checked_context(aTHX_ self)->ProcessMouseLeave();
+    OUTPUT:
+        RETVAL
+
+bool
+process_key_down(self, key, modifiers = 0)
+    SV* self
+    int key
+    int modifiers
+    CODE:
+        require_outside_callback(aTHX);
+        if (key < 0 || key > Rml::Input::KI_LAST_CUSTOM_KEY)
+            croak("Invalid RmlUi key identifier");
+        if (modifiers < 0 || modifiers > 127)
+            croak("Invalid RmlUi modifier mask");
+        RETVAL = checked_context(aTHX_ self)->ProcessKeyDown(static_cast<Rml::Input::KeyIdentifier>(key), modifiers);
+    OUTPUT:
+        RETVAL
+
+bool
+process_key_up(self, key, modifiers = 0)
+    SV* self
+    int key
+    int modifiers
+    CODE:
+        require_outside_callback(aTHX);
+        if (key < 0 || key > Rml::Input::KI_LAST_CUSTOM_KEY)
+            croak("Invalid RmlUi key identifier");
+        if (modifiers < 0 || modifiers > 127)
+            croak("Invalid RmlUi modifier mask");
+        RETVAL = checked_context(aTHX_ self)->ProcessKeyUp(static_cast<Rml::Input::KeyIdentifier>(key), modifiers);
+    OUTPUT:
+        RETVAL
+
+bool
+process_text_input(self, text)
+    SV* self
+    SV* text
+    CODE:
+        require_outside_callback(aTHX);
+        RETVAL = checked_context(aTHX_ self)->ProcessTextInput(text_string(aTHX_ text));
+    OUTPUT:
+        RETVAL
 
 MODULE = RmlUi PACKAGE = RmlUi::Document
 
@@ -725,3 +910,84 @@ _dispatch_event(self, type, parameters)
         }
     OUTPUT:
         RETVAL
+
+
+bool
+focus(self, visible = false)
+    SV* self
+    bool visible
+    CODE:
+        require_outside_callback(aTHX);
+        RETVAL = element(aTHX_ self)->Focus(visible);
+    OUTPUT:
+        RETVAL
+
+void
+blur(self)
+    SV* self
+    CODE:
+        require_outside_callback(aTHX);
+        element(aTHX_ self)->Blur();
+
+void
+bounding_box(self)
+    SV* self
+    PPCODE:
+        {
+            auto* e = element(aTHX_ self);
+            auto position = e->GetAbsoluteOffset(Rml::BoxArea::Border);
+            auto size = e->GetBox().GetSize(Rml::BoxArea::Border);
+            EXTEND(SP, 4);
+            PUSHs(sv_2mortal(newSVnv(position.x)));
+            PUSHs(sv_2mortal(newSVnv(position.y)));
+            PUSHs(sv_2mortal(newSVnv(size.x)));
+            PUSHs(sv_2mortal(newSVnv(size.y)));
+        }
+
+void
+client_size(self)
+    SV* self
+    PPCODE:
+        {
+            auto* e = element(aTHX_ self);
+            EXTEND(SP, 2);
+            PUSHs(sv_2mortal(newSVnv(e->GetClientWidth())));
+            PUSHs(sv_2mortal(newSVnv(e->GetClientHeight())));
+        }
+
+void
+scroll_size(self)
+    SV* self
+    PPCODE:
+        {
+            auto* e = element(aTHX_ self);
+            EXTEND(SP, 2);
+            PUSHs(sv_2mortal(newSVnv(e->GetScrollWidth())));
+            PUSHs(sv_2mortal(newSVnv(e->GetScrollHeight())));
+        }
+
+void
+scroll_offset(self)
+    SV* self
+    PPCODE:
+        {
+            auto* e = element(aTHX_ self);
+            EXTEND(SP, 2);
+            PUSHs(sv_2mortal(newSVnv(e->GetScrollLeft())));
+            PUSHs(sv_2mortal(newSVnv(e->GetScrollTop())));
+        }
+
+void
+set_scroll_offset(self, x, y)
+    SV* self
+    float x
+    float y
+    CODE:
+        require_outside_callback(aTHX);
+        if (!std::isfinite(x) || !std::isfinite(y))
+            croak("Scroll offsets must be finite");
+        {
+            auto* e = element(aTHX_ self);
+            e->SetScrollLeft(x);
+            e->SetScrollTop(y);
+        }
