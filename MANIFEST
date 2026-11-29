@@ -13,8 +13,10 @@ RmlUi_Platform_SDL.cpp
 RmlUi_Platform_SDL.h
 RmlUi_Renderer_GL3.cpp
 RmlUi_Renderer_GL3.h
+examples/application.pl
 examples/window.pl
 lib/RmlUi.pm
+lib/RmlUi/Application.pm
 lib/RmlUi/Input.pm
 lib/RmlUi/Renderer.pm
 lib/RmlUi/System.pm
@@ -37,5 +39,6 @@ t/10-advanced-renderer.t
 t/11-native-window.t
 t/12-defer.t
 t/13-native-images.t
+t/14-application.t
 third_party/README.md
 third_party/stb_image.h

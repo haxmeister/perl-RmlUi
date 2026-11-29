@@ -23,3 +23,15 @@ MIT license.
 The bundled SDL3/OpenGL 3.3 backend uses Alien::SDL3::Native and upstream RmlUi 6.3 renderer and platform sources (see LICENSE.RmlUi-backends). Run `perl -Mblib examples/window.pl` after building. Native windows load the bundled OFL-licensed LatoLatin fonts by default; custom fonts are still supported (`examples/window.pl /path/to/font.ttf 'Font Family'`), and `open_window(default_font => 0)` disables the bundled fonts. Run `RMLUI_TEST_WINDOW=1 make test` on a graphical desktop for the native smoke test. One window/context. Supports generated textures, fonts, PNG, JPEG, BMP, TGA and GIF (first frame) assets. The private stb_image decoder is included under MIT (see third_party/README.md); use trusted application assets. Files are limited to 64 MiB, each axis to 8192 pixels, and total image size to 32 Mi pixels. `initialize()` remains headless or accepts custom interfaces; `open_window()` selects the bundled backend. Call from the main application thread.
 
 Include a `<head>` element in RML documents that reference relative assets; RmlUi 6.3 records the document source URL while parsing the head.
+
+## Desktop applications
+
+```perl
+use RmlUi::Application;
+my $app = RmlUi::Application->new(title => 'Hello');
+my $doc = $app->load_document_from_string('<rml><body>Hello from Perl!</body></rml>');
+$doc->show;
+$app->run;
+```
+
+`run` renders, waits for input, and closes the runtime when the window closes or `$app->quit` is called. `quit` is safe inside event listeners. Use `$app->close` if abandoning an application before `run`. The underlying context remains accessible through `$app->context`. Try `perl -Mblib examples/application.pl`.

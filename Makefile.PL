@@ -37,7 +37,7 @@ WriteMakefile(
     OBJECT => '$(BASEEXT)$(OBJ_EXT) NativeWindow$(OBJ_EXT) RmlUi_Renderer_GL3$(OBJ_EXT) RmlUi_Platform_SDL$(OBJ_EXT)',
     PM => {
         map { $_ => '$(INST_LIB)/' . substr($_, 4) } (
-            qw(lib/RmlUi.pm lib/RmlUi/Input.pm lib/RmlUi/Renderer.pm lib/RmlUi/System.pm),
+            qw(lib/RmlUi.pm lib/RmlUi/Application.pm lib/RmlUi/Input.pm lib/RmlUi/Renderer.pm lib/RmlUi/System.pm),
             glob('lib/RmlUi/fonts/*')
         )
     },

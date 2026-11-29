@@ -13,6 +13,8 @@ XSLoader::load(__PACKAGE__, $VERSION);
 
 my $font_dir = File::Spec->catdir(dirname(File::Spec->rel2abs(__FILE__)), 'RmlUi', 'fonts');
 my %callbacks;
+my $window_token;
+sub _window_token { $window_token }
 my $render_backend;
 my $system_backend;
 our $_host_callback = 0;
@@ -305,6 +307,7 @@ sub _dispatch {
     *RmlUi::shutdown = sub {
         die "RmlUi cannot be entered from a host callback" if $_host_callback;
         my $error = $shutdown->();
+        $window_token = undef;
         %callbacks = ();
         $render_backend = undef;
         $system_backend = undef;
@@ -351,10 +354,12 @@ sub open_window {
         eval { RmlUi::shutdown() };
         die $error;
     }
+    $window_token = [];
     return $context;
 }
 
 sub CLONE {
+    $window_token = undef;
     $render_backend = undef;
     $system_backend = undef;
     $_host_callback = 0;
@@ -366,6 +371,7 @@ sub CLONE {
 
 END {
     RmlUi::_shutdown_at_end() if defined &RmlUi::_shutdown_at_end;
+    $window_token = undef;
     %callbacks = ();
     $render_backend = undef;
     $system_backend = undef;
@@ -387,6 +393,7 @@ sub dispatch_event { RmlUi::_dispatch(@_) }
 package RmlUi::Document;
 our @ISA = ('RmlUi::Element');
 
+require RmlUi::Application;
 1;
 
 __END__
@@ -396,6 +403,16 @@ __END__
 RmlUi - Native Perl bindings for RmlUi
 
 =head1 SYNOPSIS
+
+    use RmlUi;
+
+    my $app = RmlUi::Application->new(title => 'Hello');
+    my $document = $app->load_document_from_string(
+        '<rml><body>Hello from Perl!</body></rml>');
+    $document->show;
+    $app->run;
+
+For lower-level control or a custom backend:
 
     use RmlUi;
 
@@ -425,7 +442,8 @@ Low-level, renderer-neutral and event-loop-neutral bindings for RmlUi.
 By default the binding installs a no-op renderer and uses RmlUi's
 default system and file interfaces. Supply a renderer object at initialization
 to receive native geometry, texture and scissor calls. C<open_window> installs the bundled SDL3/OpenGL 3.3 backend and opens a
-native desktop window. See L<RmlUi::Renderer> for custom backends.
+native desktop window. See L<RmlUi::Application> for the convenient native
+application lifecycle, and L<RmlUi::Renderer> for custom backends.
 
 =head1 FUNCTIONS
 

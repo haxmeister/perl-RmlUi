@@ -23,3 +23,4 @@ Revision history for RmlUi
     - Support bounded native event waits shortened by RmlUi update deadlines.
     - Decode native image textures with bundled stb_image and premultiply alpha.
     - Bundle OFL LatoLatin faces for native windows with an opt-out.
+    - Add RmlUi::Application for native window lifecycle and event loop.
