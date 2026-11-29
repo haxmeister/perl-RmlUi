@@ -55,8 +55,8 @@ ok(!eval { RmlUi::initialize(renderer => $backend); 1 }, 'cannot replace live re
 my $ctx = RmlUi::create_context('render', 320, 240);
 my $doc = $ctx->load_document_from_string(q{
 <rml><head><style>
-body { width: 320px; height: 240px; }
-#box { width: 40px; height: 30px; background-color: red; }
+body { display: block; width: 320px; height: 240px; }
+#box { display: block; width: 40px; height: 30px; background-color: red; }
 </style></head><body><div id="box"/><img src="test.png"/></body></rml>
 });
 $doc->show;
@@ -68,6 +68,8 @@ my ($vertices, $indices) = @{$backend->{sample}};
 is(scalar @{$vertices->[0]}, 8, 'vertex shape');
 ok(@$indices && @$indices % 3 == 0, 'triangle indices');
 ok($backend->{loaded}, 'image texture callback invoked');
+ok(grep($_->[3] == 0, @{$backend->{draws}}), 'untextured background actually drawn');
+ok(grep($_->[3] != 0, @{$backend->{draws}}), 'textured image actually drawn');
 
 $backend->{fail_draw} = 1;
 ok(!eval { $ctx->render; 1 }, 'renderer exception rethrown');
@@ -96,12 +98,15 @@ my $c = RmlUi::create_context('release', 100, 100);
 # A shutdown exception test is meaningful only if native geometry exists.
 my $d = $c->load_document_from_string(q{
 <rml><head><style>
-body { width: 100px; height: 100px; }
-#box { width: 40px; height: 30px; background-color: red; }
+body { display: block; width: 100px; height: 100px; }
+#box { display: block; width: 40px; height: 30px; background-color: red; }
 </style></head><body><div id="box"/></body></rml>
 });
 $d->show;
 ok($c->update, 'shutdown fixture update');
+my $box = $d->get_element_by_id('box');
+my ($x, $y, $w, $h) = $box->bounding_box;
+is_deeply([$w, $h], [40, 30], 'shutdown fixture has a nonzero block box');
 ok($c->render, 'shutdown fixture render');
 ok(keys %{$bad->{geometry}}, 'shutdown fixture has live compiled geometry');
 my $released_before = $bad->{releases};
