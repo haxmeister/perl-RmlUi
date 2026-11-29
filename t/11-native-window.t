@@ -15,17 +15,25 @@ ok(!eval { $headless->process_events; 1 }, 'headless has no window event queue')
 RmlUi::shutdown();
 
 SKIP: {
-    skip 'set RMLUI_TEST_WINDOW=1 to exercise an actual desktop window', 8
+    skip 'set RMLUI_TEST_WINDOW=1 to exercise an actual desktop window', 11
         unless $ENV{RMLUI_TEST_WINDOW};
     my $ctx = RmlUi::open_window(title => 'RmlUi native smoke', width => 320, height => 240);
     ok($ctx && $ctx->is_valid, 'native context');
     my @size = $ctx->dimensions;
     ok($size[0] > 0 && $size[1] > 0, 'physical window size');
-    my $doc = $ctx->load_document_from_string('<rml><body style="background-color: #345678"><div style="display:block;width:100px;height:100px;background-color:#ffffff"/></body></rml>');
+    my $doc = $ctx->load_document_from_string('<rml><body style="background-color: #345678"><div id="target" style="display:block;width:100px;height:100px;background-color:#ffffff"/></body></rml>');
     ok($doc, 'native document');
     $doc->show;
     ok($ctx->process_events, 'poll native events');
     ok($ctx->update, 'layout');
+    my $target = $doc->get_element_by_id('target');
+    my $clicked = 0;
+    $target->add_event_listener(click => sub { ++$clicked });
+    $target->dispatch_event('click');
+    is($clicked, 1, 'click callback records state during dispatch');
+    $target->set_inner_rml('<span id="updated"></span>');
+    ok($target->get_element_by_id('updated'), 'DOM updated after event dispatch');
+    ok($ctx->update, 'layout after DOM change');
     ok($ctx->render, 'present OpenGL frame');
     RmlUi::shutdown();
     ok(!$ctx->is_valid, 'shutdown invalidates context');
