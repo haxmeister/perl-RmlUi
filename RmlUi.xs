@@ -4,6 +4,8 @@
 #include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/Box.h>
 #include <cmath>
+#include <initializer_list>
+#include <RmlUi/Core/Matrix4.h>
 #include <vector>
 #include <unordered_map>
 #include <atomic>
@@ -55,6 +57,7 @@ static UV serial = 0;
 static std::unordered_map<Rml::String, UV> contexts;
 static std::unordered_map<UV, Handle> handles;
 static unsigned callback_depth = 0;
+static unsigned renderer_depth = 0;
 static Rml::Event* active_event = nullptr;
 static SV* active_event_snapshot = nullptr;
 static bool shutting_down = false;
@@ -72,6 +75,8 @@ static bool owns_runtime(pTHX) {
 static void require_runtime(pTHX) {
     if (!owns_runtime(aTHX))
         croak("RmlUi is not initialized in this interpreter");
+    if (renderer_depth)
+        croak("RmlUi cannot be entered from a renderer callback");
 }
 
 static Rml::String text_string(pTHX_ SV* value) {
@@ -145,6 +150,7 @@ static Handle* find_handle(pTHX_ SV* self) {
 }
 
 static Handle* checked(pTHX_ SV* self, Kind kind) {
+    require_runtime(aTHX);
     Handle* h = find_handle(aTHX_ self);
     if (!h || (h->kind != kind &&
         !(kind == Kind::Element && h->kind == Kind::Document)))
@@ -174,7 +180,7 @@ static SV* wrap_element(pTHX_ SV* source, Rml::Element* e, Kind kind) {
 }
 
 static void require_outside_callback(pTHX) {
-    if (owns_runtime(aTHX) && callback_depth)
+    if (owns_runtime(aTHX) && (callback_depth || renderer_depth))
         croak("RmlUi operation is not allowed during an event callback");
 }
 
@@ -303,7 +309,150 @@ static bool is_dom_child(Rml::Element* parent, Rml::Element* child) {
     return false;
 }
 
-static void shutdown_runtime() {
+// The adapter allocates IDs; the backend stores its own resources by ID.
+// No GPU handles or native data pointers cross the Perl boundary.
+class PerlRenderer final : public Rml::RenderInterface {
+    UV next_id = 0;
+
+    bool invoke(const char* method, std::initializer_list<SV*> args,
+        bool cleanup = false, Rml::Vector2i* dimensions = nullptr) {
+        dTHX;
+        if (pending_error && !cleanup) {
+            for (SV* arg : args)
+                SvREFCNT_dec(arg);
+            return false;
+        }
+        dSP;
+        ENTER;
+        SAVETMPS;
+        PUSHMARK(SP);
+        XPUSHs(sv_2mortal(newSVpv(method, 0)));
+        for (SV* arg : args)
+            XPUSHs(sv_2mortal(arg));
+        PUTBACK;
+        bool result = false;
+        {
+            ++renderer_depth;
+            int count = call_pv("RmlUi::_render_call", G_SCALAR | G_EVAL);
+            SPAGAIN;
+            if (SvROK(ERRSV) || SvTRUE(ERRSV)) {
+                if (!pending_error)
+                    pending_error = newSVsv(ERRSV);
+                sv_setsv(ERRSV, &PL_sv_undef);
+                if (count)
+                    (void)POPs;
+            } else if (count) {
+                SV* value = POPs;
+                if (dimensions) {
+                    // The Perl dispatcher validates and copies this pair.
+                    if (SvROK(value)) {
+                        AV* pair = reinterpret_cast<AV*>(SvRV(value));
+                        dimensions->x = int(SvIV(*av_fetch(pair, 0, 0)));
+                        dimensions->y = int(SvIV(*av_fetch(pair, 1, 0)));
+                        result = true;
+                    }
+                } else {
+                    result = SvTRUE(value);
+                }
+            }
+            --renderer_depth;
+            PUTBACK;
+        }
+        FREETMPS;
+        LEAVE;
+        return result;
+    }
+
+public:
+    Rml::CompiledGeometryHandle CompileGeometry(Rml::Span<const Rml::Vertex> vertices,
+        Rml::Span<const int> indices) override {
+        dTHX;
+        const UV id = ++next_id;
+        AV* verts = newAV();
+        AV* inds = newAV();
+        for (const auto& v : vertices) {
+            AV* row = newAV();
+            av_push(row, newSVnv(v.position.x));
+            av_push(row, newSVnv(v.position.y));
+            av_push(row, newSVuv(v.colour.red));
+            av_push(row, newSVuv(v.colour.green));
+            av_push(row, newSVuv(v.colour.blue));
+            av_push(row, newSVuv(v.colour.alpha));
+            av_push(row, newSVnv(v.tex_coord.x));
+            av_push(row, newSVnv(v.tex_coord.y));
+            av_push(verts, newRV_noinc(reinterpret_cast<SV*>(row)));
+        }
+        for (int index : indices)
+            av_push(inds, newSViv(index));
+        return invoke("compile_geometry", {newSVuv(id),
+            newRV_noinc(reinterpret_cast<SV*>(verts)),
+            newRV_noinc(reinterpret_cast<SV*>(inds))}) ? id : 0;
+    }
+
+    void RenderGeometry(Rml::CompiledGeometryHandle geometry,
+        Rml::Vector2f translation, Rml::TextureHandle texture) override {
+        dTHX;
+        invoke("render_geometry", {newSVuv(geometry), newSVnv(translation.x),
+            newSVnv(translation.y), newSVuv(texture)});
+    }
+
+    void ReleaseGeometry(Rml::CompiledGeometryHandle geometry) override {
+        dTHX;
+        invoke("release_geometry", {newSVuv(geometry)}, true);
+    }
+
+    Rml::TextureHandle LoadTexture(Rml::Vector2i& dimensions,
+        const Rml::String& source) override {
+        dTHX;
+        const UV id = ++next_id;
+        dimensions = {0, 0};
+        return invoke("load_texture", {newSVuv(id), text_sv(aTHX_ source)},
+            false, &dimensions) ? id : 0;
+    }
+
+    Rml::TextureHandle GenerateTexture(Rml::Span<const Rml::byte> bytes,
+        Rml::Vector2i dimensions) override {
+        dTHX;
+        const UV id = ++next_id;
+        return invoke("generate_texture", {newSVuv(id),
+            newSVpvn(reinterpret_cast<const char*>(bytes.data()), bytes.size()),
+            newSViv(dimensions.x), newSViv(dimensions.y)}) ? id : 0;
+    }
+
+    void ReleaseTexture(Rml::TextureHandle texture) override {
+        dTHX;
+        invoke("release_texture", {newSVuv(texture)}, true);
+    }
+
+    void EnableScissorRegion(bool enable) override {
+        dTHX;
+        invoke("enable_scissor_region", {newSViv(enable)});
+    }
+
+    void SetScissorRegion(Rml::Rectanglei region) override {
+        dTHX;
+        invoke("set_scissor_region", {newSViv(region.Left()), newSViv(region.Top()),
+            newSViv(region.Width()), newSViv(region.Height())});
+    }
+
+    void SetTransform(const Rml::Matrix4f* transform) override {
+        dTHX;
+        SV* data = newSV(0);
+        if (transform) {
+            AV* matrix = newAV();
+            for (int r = 0; r < 4; ++r)
+                for (int c = 0; c < 4; ++c)
+                    av_push(matrix, newSVnv(transform->GetRow(r)[c]));
+            SvREFCNT_dec(data);
+            data = newRV_noinc(reinterpret_cast<SV*>(matrix));
+        }
+        invoke("set_transform", {data});
+    }
+};
+
+static PerlRenderer perl_renderer;
+
+static SV* shutdown_runtime() {
     shutting_down = true;
     // Drop all observer references before RmlUi shuts down its pools.
     handles.clear();
@@ -315,7 +464,10 @@ static void shutdown_runtime() {
 #ifdef MULTIPLICITY
     owner_interp = nullptr;
 #endif
+    SV* error = pending_error;
+    pending_error = nullptr;
     initialized.store(false);
+    return error;
 }
 
 static void validate_dimensions(pTHX_ int width, int height) {
@@ -337,15 +489,17 @@ version()
         RETVAL
 
 bool
-initialize()
+initialize(use_renderer = false)
+    bool use_renderer
     CODE:
         if (owns_runtime(aTHX)) {
+            require_runtime(aTHX);
             RETVAL = true;
         } else {
             bool unclaimed = false;
             if (!initialized.compare_exchange_strong(unclaimed, true))
                 croak("RmlUi is already owned by another interpreter");
-            Rml::SetRenderInterface(&renderer);
+            Rml::SetRenderInterface(use_renderer ? static_cast<Rml::RenderInterface*>(&perl_renderer) : &renderer);
             RETVAL = Rml::Initialise();
             if (RETVAL) {
                 owner_thread = true;
@@ -366,20 +520,28 @@ is_initialized()
     OUTPUT:
         RETVAL
 
-void
+SV *
 shutdown()
     CODE:
+        RETVAL = nullptr;
         if (initialized) {
             require_runtime(aTHX);
             require_outside_callback(aTHX);
-            shutdown_runtime();
+            RETVAL = shutdown_runtime();
         }
+        if (!RETVAL)
+            RETVAL = newSV(0);
+    OUTPUT:
+        RETVAL
 
 void
 _shutdown_at_end()
     CODE:
-        if (owns_runtime(aTHX))
-            shutdown_runtime();
+        if (owns_runtime(aTHX) && !renderer_depth && !callback_depth) {
+            SV* error = shutdown_runtime();
+            if (error)
+                SvREFCNT_dec(error);
+        }
 
 SV *
 create_context(name, width, height)

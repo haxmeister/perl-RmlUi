@@ -15,3 +15,5 @@ lib/RmlUi/Input.pm
 t/05-input-layout.t
 t/06-dom-construction.t
 t/07-event-propagation.t
+lib/RmlUi/Renderer.pm
+t/08-renderer.t

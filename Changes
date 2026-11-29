@@ -11,3 +11,5 @@ Revision history for RmlUi
     - Add focus, hover, density, update delay, and layout/scroll inspection.
     - Add attached DOM construction, traversal, moves and subtree removal.
     - Expose scoped event propagation controls without leaking native event pointers.
+    - Add a generic Perl rendering backend with copied geometry and textures.
+    - Defer rendering exceptions and preserve resource release on shutdown.

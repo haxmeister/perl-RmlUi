@@ -3,13 +3,49 @@ package RmlUi;
 use strict;
 use warnings;
 use XSLoader;
+use Scalar::Util qw(blessed);
 
 our $VERSION = '0.01';
 XSLoader::load(__PACKAGE__, $VERSION);
 
 my %callbacks;
+my $render_backend;
 my $next_listener = 0;
 our $_native_depth = 0;
+
+my @renderer_methods = qw(
+    compile_geometry render_geometry release_geometry
+    load_texture generate_texture release_texture
+    enable_scissor_region set_scissor_region
+);
+
+sub _render_call {
+    my ($method, @args) = @_;
+    local $@;
+    # Keep the guard through return-value normalization and destruction.
+    # XS also guards every native entry point that touches the DOM.
+    my $backend = $render_backend;
+    local $_native_depth = 1;
+    die "No RmlUi renderer installed" unless defined $backend;
+    return 1 if $method eq 'set_transform' && !$backend->can($method);
+    my $value = $backend->$method(@args);
+    if ($method eq 'load_texture') {
+        return undef unless defined $value;
+        die "load_texture must return undef or [width, height]"
+            unless ref($value) eq 'ARRAY' && @$value == 2;
+        my @dims;
+        for my $dimension (@$value) {
+            die "Invalid texture dimension" unless defined $dimension &&
+                !ref($dimension) && $dimension =~ /\A[0-9]+\z/ &&
+                $dimension > 0 && $dimension <= 2147483647;
+            push @dims, 0 + $dimension;
+        }
+        return \@dims;
+    }
+    return $value ? 1 : 0
+        if $method eq 'compile_geometry' || $method eq 'generate_texture';
+    return 1;
+}
 
 sub _invoke_event {
     my ($token, $event) = @_;
@@ -121,15 +157,44 @@ sub _dispatch {
         my $native = \&{$name};
         *{$name} = sub { _native_call($native, @_) };
     }
+    my $initialize = \&RmlUi::initialize;
+    *RmlUi::initialize = sub {
+        die "Usage: RmlUi::initialize(renderer => \$backend)"
+            if @_ && (@_ != 2 || !defined $_[0] || $_[0] ne 'renderer');
+        if (RmlUi::is_initialized()) {
+            die "Cannot change renderer while RmlUi is initialized" if @_;
+            return $initialize->();
+        }
+        my $backend = @_ ? $_[1] : undef;
+        if (defined $backend) {
+            die "Renderer must be an object" unless blessed($backend);
+            for my $method (@renderer_methods) {
+                die "Renderer is missing $method" unless $backend->can($method);
+            }
+        }
+        $render_backend = $backend;
+        my ($ok, $result, $error);
+        {
+            local $@;
+            $ok = eval { $result = $initialize->(defined $backend ? 1 : 0); 1 };
+            $error = $@ unless $ok;
+        }
+        $render_backend = undef unless $ok && $result;
+        die $error unless $ok;
+        return $result;
+    };
     my $shutdown = \&RmlUi::shutdown;
     *RmlUi::shutdown = sub {
-        $shutdown->();
+        my $error = $shutdown->();
         %callbacks = ();
+        $render_backend = undef;
+        die $error if defined $error;
         return;
     };
 }
 
 sub CLONE {
+    $render_backend = undef;
     %callbacks = ();
     $_native_depth = 0;
 }
@@ -137,6 +202,7 @@ sub CLONE {
 END {
     RmlUi::_shutdown_at_end() if defined &RmlUi::_shutdown_at_end;
     %callbacks = ();
+    $render_backend = undef;
 }
 
 package RmlUi::_Handle;
@@ -190,14 +256,17 @@ RmlUi - Native Perl bindings for RmlUi
 =head1 DESCRIPTION
 
 Low-level, renderer-neutral and event-loop-neutral bindings for RmlUi.
-The first implementation installs a no-op renderer and uses RmlUi's
-default system and file interfaces. It does not open windows or display
-pixels. Rendering backend integration is not yet implemented.
+By default the binding installs a no-op renderer and uses RmlUi's
+default system and file interfaces. Supply a renderer object at initialization
+to receive native geometry, texture and scissor calls. RmlUi itself does not
+open windows or present frames. See L<RmlUi::Renderer>.
 
 =head1 FUNCTIONS
 
 C<version()> returns the linked native library version. C<initialize()>
-and C<shutdown()> are idempotent. C<is_initialized()> reports whether
+and C<shutdown()> are idempotent when called without options.
+C<initialize(renderer =E<gt> $backend)> installs an application-provided
+renderer for the entire runtime; it cannot be replaced until shutdown. C<is_initialized()> reports whether
 the calling interpreter owns the initialized runtime.
 
 C<create_context($name, $width, $height)> returns a context or undef
