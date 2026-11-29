@@ -13,3 +13,5 @@ Revision history for RmlUi
     - Expose scoped event propagation controls without leaking native event pointers.
     - Add a generic Perl rendering backend with copied geometry and textures.
     - Defer rendering exceptions and preserve resource release on shutdown.
+    - Add optional host system callbacks for time, translation, paths, logging, cursor, clipboard and virtual keyboard.
+    - Preserve native defaults, reject host reentry and defer system callback errors.

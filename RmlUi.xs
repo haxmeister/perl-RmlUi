@@ -1,6 +1,7 @@
 #include <RmlUi/Core.h>
 #include <RmlUi/Core/ObserverPtr.h>
 #include <RmlUi/Core/EventListener.h>
+#include <RmlUi/Core/SystemInterface.h>
 #include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/Box.h>
 #include <cmath>
@@ -58,6 +59,7 @@ static std::unordered_map<Rml::String, UV> contexts;
 static std::unordered_map<UV, Handle> handles;
 static unsigned callback_depth = 0;
 static unsigned renderer_depth = 0;
+static unsigned system_depth = 0;
 static Rml::Event* active_event = nullptr;
 static SV* active_event_snapshot = nullptr;
 static bool shutting_down = false;
@@ -77,6 +79,8 @@ static void require_runtime(pTHX) {
         croak("RmlUi is not initialized in this interpreter");
     if (renderer_depth)
         croak("RmlUi cannot be entered from a renderer callback");
+    if (system_depth)
+        croak("RmlUi cannot be entered from a system callback");
 }
 
 static Rml::String text_string(pTHX_ SV* value) {
@@ -180,7 +184,7 @@ static SV* wrap_element(pTHX_ SV* source, Rml::Element* e, Kind kind) {
 }
 
 static void require_outside_callback(pTHX) {
-    if (owns_runtime(aTHX) && (callback_depth || renderer_depth))
+    if (owns_runtime(aTHX) && (callback_depth || renderer_depth || system_depth))
         croak("RmlUi operation is not allowed during an event callback");
 }
 
@@ -296,7 +300,7 @@ public:
 };
 
 static Rml::Event* checked_event(pTHX_ SV* self) {
-    if (!owns_runtime(aTHX) || !active_event || !SvROK(self) ||
+    if (!owns_runtime(aTHX) || renderer_depth || system_depth || !active_event || !SvROK(self) ||
         SvRV(self) != active_event_snapshot)
         croak("RmlUi event is not active");
     return active_event;
@@ -452,6 +456,122 @@ public:
 
 static PerlRenderer perl_renderer;
 
+class PerlSystem final : public Rml::SystemInterface {
+    double last_elapsed = 0;
+
+    // The Perl dispatcher returns a plain scalar, or undef to request
+    // the native default. No Perl exception escapes the C++ callback.
+    bool invoke(const char* method, std::initializer_list<SV*> args,
+        Rml::String* text = nullptr, double* number = nullptr,
+        bool cleanup = false) {
+        dTHX;
+        if (pending_error && !cleanup) {
+            for (SV* arg : args)
+                SvREFCNT_dec(arg);
+            return false;
+        }
+        dSP;
+        ENTER;
+        SAVETMPS;
+        PUSHMARK(SP);
+        XPUSHs(sv_2mortal(newSVpv(method, 0)));
+        for (SV* arg : args)
+            XPUSHs(sv_2mortal(arg));
+        PUTBACK;
+        ++system_depth;
+        const int count = call_pv("RmlUi::_system_call", G_SCALAR | G_EVAL);
+        SPAGAIN;
+        bool handled = false;
+        if (SvROK(ERRSV) || SvTRUE(ERRSV)) {
+            if (!pending_error)
+                pending_error = newSVsv(ERRSV);
+            sv_setsv(ERRSV, &PL_sv_undef);
+            if (count)
+                (void)POPs;
+        } else if (count) {
+            SV* value = POPs;
+            if (SvOK(value)) {
+                if (text)
+                    *text = text_string(aTHX_ value);
+                if (number)
+                    *number = SvNV(value);
+                handled = true;
+            }
+        }
+        PUTBACK;
+        FREETMPS;
+        LEAVE;
+        --system_depth;
+        return handled;
+    }
+
+public:
+    void reset() { last_elapsed = 0; }
+
+    double GetElapsedTime() override {
+        double elapsed = 0;
+        if (!invoke("get_elapsed_time", {}, nullptr, &elapsed))
+            elapsed = Rml::SystemInterface::GetElapsedTime();
+        // Never let a faulty or replaced clock move native time backwards.
+        if (std::isfinite(elapsed) && elapsed >= last_elapsed)
+            last_elapsed = elapsed;
+        return last_elapsed;
+    }
+
+    int TranslateString(Rml::String& translated, const Rml::String& input) override {
+        dTHX;
+        if (invoke("translate_string", {text_sv(aTHX_ input)}, &translated))
+            return translated == input ? 0 : 1;
+        return Rml::SystemInterface::TranslateString(translated, input);
+    }
+
+    void JoinPath(Rml::String& result, const Rml::String& document_path,
+        const Rml::String& path) override {
+        dTHX;
+        if (!invoke("join_path", {text_sv(aTHX_ document_path),
+            text_sv(aTHX_ path)}, &result))
+            Rml::SystemInterface::JoinPath(result, document_path, path);
+    }
+
+    bool LogMessage(Rml::Log::Type type, const Rml::String& message) override {
+        dTHX;
+        if (invoke("log_message", {newSViv(type), text_sv(aTHX_ message)}))
+            return true;
+        return Rml::SystemInterface::LogMessage(type, message);
+    }
+
+    void SetMouseCursor(const Rml::String& cursor_name) override {
+        dTHX;
+        if (!invoke("set_mouse_cursor", {text_sv(aTHX_ cursor_name)}))
+            Rml::SystemInterface::SetMouseCursor(cursor_name);
+    }
+
+    void SetClipboardText(const Rml::String& text) override {
+        dTHX;
+        if (!invoke("set_clipboard_text", {text_sv(aTHX_ text)}))
+            Rml::SystemInterface::SetClipboardText(text);
+    }
+
+    void GetClipboardText(Rml::String& text) override {
+        if (!invoke("get_clipboard_text", {}, &text))
+            Rml::SystemInterface::GetClipboardText(text);
+    }
+
+    void ActivateKeyboard(Rml::Vector2f position, float line_height) override {
+        dTHX;
+        if (!invoke("activate_keyboard", {newSVnv(position.x),
+            newSVnv(position.y), newSVnv(line_height)}))
+            Rml::SystemInterface::ActivateKeyboard(position, line_height);
+    }
+
+    void DeactivateKeyboard() override {
+        if (!invoke("deactivate_keyboard", {}, nullptr, nullptr, true))
+            Rml::SystemInterface::DeactivateKeyboard();
+    }
+};
+
+static PerlSystem perl_system;
+
 static SV* shutdown_runtime() {
     shutting_down = true;
     // Drop all observer references before RmlUi shuts down its pools.
@@ -489,8 +609,9 @@ version()
         RETVAL
 
 bool
-initialize(use_renderer = false)
+initialize(use_renderer = false, use_system = false)
     bool use_renderer
+    bool use_system
     CODE:
         if (owns_runtime(aTHX)) {
             require_runtime(aTHX);
@@ -500,6 +621,8 @@ initialize(use_renderer = false)
             if (!initialized.compare_exchange_strong(unclaimed, true))
                 croak("RmlUi is already owned by another interpreter");
             Rml::SetRenderInterface(use_renderer ? static_cast<Rml::RenderInterface*>(&perl_renderer) : &renderer);
+            perl_system.reset();
+            Rml::SetSystemInterface(use_system ? &perl_system : nullptr);
             RETVAL = Rml::Initialise();
             if (RETVAL) {
                 owner_thread = true;
@@ -507,7 +630,11 @@ initialize(use_renderer = false)
                 owner_interp = aTHX;
 #endif
             } else {
+                SV* error = pending_error;
+                pending_error = nullptr;
                 initialized.store(false);
+                if (error)
+                    croak_sv(sv_2mortal(error));
             }
         }
     OUTPUT:
@@ -537,7 +664,7 @@ shutdown()
 void
 _shutdown_at_end()
     CODE:
-        if (owns_runtime(aTHX) && !renderer_depth && !callback_depth) {
+        if (owns_runtime(aTHX) && !renderer_depth && !callback_depth && !system_depth) {
             SV* error = shutdown_runtime();
             if (error)
                 SvREFCNT_dec(error);
@@ -599,6 +726,33 @@ load_font_face(path, fallback = false, face_index = 0)
             croak("Font face index must be nonnegative");
         RETVAL = Rml::LoadFontFace(path_string(aTHX_ path), fallback,
             Rml::Style::FontWeight::Auto, face_index);
+    OUTPUT:
+        RETVAL
+
+double
+elapsed_time()
+    CODE:
+        require_runtime(aTHX);
+        RETVAL = Rml::GetSystemInterface()->GetElapsedTime();
+    OUTPUT:
+        RETVAL
+
+void
+set_clipboard_text(text)
+    SV* text
+    CODE:
+        require_runtime(aTHX);
+        Rml::GetSystemInterface()->SetClipboardText(text_string(aTHX_ text));
+
+SV *
+get_clipboard_text()
+    CODE:
+        require_runtime(aTHX);
+        {
+            Rml::String text;
+            Rml::GetSystemInterface()->GetClipboardText(text);
+            RETVAL = text_sv(aTHX_ text);
+        }
     OUTPUT:
         RETVAL
 

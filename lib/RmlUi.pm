@@ -3,13 +3,16 @@ package RmlUi;
 use strict;
 use warnings;
 use XSLoader;
-use Scalar::Util qw(blessed);
+use Scalar::Util qw(blessed looks_like_number);
+use POSIX ();
 
 our $VERSION = '0.01';
 XSLoader::load(__PACKAGE__, $VERSION);
 
 my %callbacks;
 my $render_backend;
+my $system_backend;
+our $_host_callback = 0;
 my $next_listener = 0;
 our $_native_depth = 0;
 
@@ -21,6 +24,7 @@ my @renderer_methods = qw(
 
 sub _render_call {
     my ($method, @args) = @_;
+    local $_host_callback = 1;
     local $@;
     # Keep the guard through return-value normalization and destruction.
     # XS also guards every native entry point that touches the DOM.
@@ -47,6 +51,31 @@ sub _render_call {
     return 1;
 }
 
+sub _system_call {
+    my ($method, @args) = @_;
+    local $_host_callback = 1;
+    local $_native_depth = 1;
+    local $@;
+    my $backend = $system_backend;
+    return undef unless defined $backend && $backend->can($method);
+    my $value = $backend->$method(@args);
+    if ($method eq 'get_elapsed_time') {
+        die "get_elapsed_time must return finite nonnegative seconds"
+            unless defined $value && !ref($value) && looks_like_number($value)
+                && POSIX::isfinite(0 + $value) && $value >= 0;
+        return 0 + $value;
+    }
+    if ($method eq 'translate_string' || $method eq 'join_path' ||
+        $method eq 'get_clipboard_text') {
+        return undef unless defined $value;
+        die "$method must return a string or undef" if ref($value);
+        return "$value";
+    }
+    # Notification callbacks always continue execution. In particular,
+    # a false log callback result must never trigger a native debugger.
+    return 1;
+}
+
 sub _invoke_event {
     my ($token, $event) = @_;
     my $callback = $callbacks{$token};
@@ -62,11 +91,16 @@ sub _native_call {
     if ($_native_depth) {
         return $native->(@args);
     }
-    my ($result, $ok, $error);
+    my $list = wantarray;
+    my ($result, @result, $ok, $error);
     {
         local $_native_depth = 1;
         local $@;
-        $ok = eval { $result = $native->(@args); 1 };
+        $ok = eval {
+            if ($list) { @result = $native->(@args) }
+            else { $result = $native->(@args) }
+            1;
+        };
         $error = $@ unless $ok;
     }
     my $event_error = _take_event_error();
@@ -74,7 +108,7 @@ sub _native_call {
     delete @callbacks{@detached};
     die $error unless $ok;
     die $event_error if defined $event_error;
-    return $result;
+    return $list ? @result : $result;
 }
 
 sub _add_listener {
@@ -121,6 +155,15 @@ sub _dispatch {
     for my $name (qw(
         RmlUi::create_context
         RmlUi::load_font_face
+        RmlUi::elapsed_time
+        RmlUi::set_clipboard_text
+        RmlUi::get_clipboard_text
+        RmlUi::Element::bounding_box
+        RmlUi::Element::client_size
+        RmlUi::Element::scroll_size
+        RmlUi::Element::scroll_offset
+        RmlUi::Element::get_property
+        RmlUi::Element::is_visible
         RmlUi::Context::set_density_independent_pixel_ratio
         RmlUi::Context::process_mouse_move
         RmlUi::Context::process_mouse_button_down
@@ -159,35 +202,67 @@ sub _dispatch {
     }
     my $initialize = \&RmlUi::initialize;
     *RmlUi::initialize = sub {
-        die "Usage: RmlUi::initialize(renderer => \$backend)"
-            if @_ && (@_ != 2 || !defined $_[0] || $_[0] ne 'renderer');
+        die "RmlUi cannot be entered from a host callback" if $_host_callback;
+        die "Usage: RmlUi::initialize(renderer => \$renderer, system => \$system)"
+            if @_ % 2;
+        my %options;
+        while (@_) {
+            my ($key, $value) = splice @_, 0, 2;
+            die "Unknown or duplicate RmlUi initialization option"
+                unless defined $key && !ref($key) &&
+                    ($key eq 'renderer' || $key eq 'system') &&
+                    !exists $options{$key};
+            $options{$key} = $value;
+        }
         if (RmlUi::is_initialized()) {
-            die "Cannot change renderer while RmlUi is initialized" if @_;
+            die "Cannot change renderer or system while RmlUi is initialized"
+                if keys %options;
             return $initialize->();
         }
-        my $backend = @_ ? $_[1] : undef;
+        my $backend = $options{renderer};
+        my $system = $options{system};
         if (defined $backend) {
             die "Renderer must be an object" unless blessed($backend);
             for my $method (@renderer_methods) {
                 die "Renderer is missing $method" unless $backend->can($method);
             }
         }
+        die "System interface must be an object"
+            if defined $system && !blessed($system);
         $render_backend = $backend;
+        $system_backend = $system;
         my ($ok, $result, $error);
         {
             local $@;
-            $ok = eval { $result = $initialize->(defined $backend ? 1 : 0); 1 };
+            local $_native_depth = 1;
+            $ok = eval {
+                $result = $initialize->(defined $backend ? 1 : 0, defined $system ? 1 : 0);
+                1;
+            };
             $error = $@ unless $ok;
         }
-        $render_backend = undef unless $ok && $result;
+        if ($ok && $result) {
+            my $callback_error = _take_event_error();
+            if (defined $callback_error) {
+                # Initialization succeeded natively; unwind it before
+                # surfacing a host callback error to the application.
+                { local $@; eval { RmlUi::shutdown() } }
+                die $callback_error;
+            }
+        } else {
+            $render_backend = undef;
+            $system_backend = undef;
+        }
         die $error unless $ok;
         return $result;
     };
     my $shutdown = \&RmlUi::shutdown;
     *RmlUi::shutdown = sub {
+        die "RmlUi cannot be entered from a host callback" if $_host_callback;
         my $error = $shutdown->();
         %callbacks = ();
         $render_backend = undef;
+        $system_backend = undef;
         die $error if defined $error;
         return;
     };
@@ -195,6 +270,8 @@ sub _dispatch {
 
 sub CLONE {
     $render_backend = undef;
+    $system_backend = undef;
+    $_host_callback = 0;
     %callbacks = ();
     $_native_depth = 0;
 }
@@ -203,6 +280,7 @@ END {
     RmlUi::_shutdown_at_end() if defined &RmlUi::_shutdown_at_end;
     %callbacks = ();
     $render_backend = undef;
+    $system_backend = undef;
 }
 
 package RmlUi::_Handle;
@@ -266,7 +344,10 @@ open windows or present frames. See L<RmlUi::Renderer>.
 C<version()> returns the linked native library version. C<initialize()>
 and C<shutdown()> are idempotent when called without options.
 C<initialize(renderer =E<gt> $backend)> installs an application-provided
-renderer for the entire runtime; it cannot be replaced until shutdown. C<is_initialized()> reports whether
+renderer for the entire runtime. C<initialize(system =E<gt> $backend)>
+installs an optional system interface; both options can be combined.
+Neither interface can be replaced until shutdown. See L<RmlUi::System>.
+C<is_initialized()> reports whether
 the calling interpreter owns the initialized runtime.
 
 C<create_context($name, $width, $height)> returns a context or undef
@@ -275,6 +356,10 @@ if creation fails. Dimensions must be positive; names must not be empty.
 C<load_font_face($path, $fallback = 0, $face_index = 0)> loads a font
 file through RmlUi's file interface. Returns true on success. Load
 fonts after initialization and before laying out documents with text.
+
+C<elapsed_time()> returns seconds from the installed system clock.
+C<set_clipboard_text($text)> and C<get_clipboard_text()> use the installed
+system clipboard interface (the native default is an in-process clipboard).
 
 =head1 OBJECTS
 
