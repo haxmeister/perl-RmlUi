@@ -35,6 +35,12 @@ WriteMakefile(
     TEST_REQUIRES => { 'Test::More' => '0.98', 'MIME::Base64' => 0, 'File::Temp' => 0 },
     depend => { 'NativeWindow$(OBJ_EXT)' => 'NativeWindow.h third_party/stb_image.h' },
     OBJECT => '$(BASEEXT)$(OBJ_EXT) NativeWindow$(OBJ_EXT) RmlUi_Renderer_GL3$(OBJ_EXT) RmlUi_Platform_SDL$(OBJ_EXT)',
+    PM => {
+        map { $_ => '$(INST_LIB)/' . substr($_, 4) } (
+            qw(lib/RmlUi.pm lib/RmlUi/Input.pm lib/RmlUi/Renderer.pm lib/RmlUi/System.pm),
+            glob('lib/RmlUi/fonts/*')
+        )
+    },
     CC => $cxx,
     LD => $cxx,
     CCFLAGS => "$Config{ccflags} -std=c++17 $cflags",

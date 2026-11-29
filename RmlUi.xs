@@ -1066,6 +1066,16 @@ render(self)
         RETVAL
 
 bool
+_set_root_font(self, family)
+    SV* self
+    SV* family
+    CODE:
+        require_outside_callback(aTHX);
+        RETVAL = checked_context(aTHX_ self)->GetRootElement()->SetProperty("font-family", text_string(aTHX_ family));
+    OUTPUT:
+        RETVAL
+
+bool
 process_events(self, wait_ms = 0)
     SV* self
     double wait_ms

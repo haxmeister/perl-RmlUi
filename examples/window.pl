@@ -3,11 +3,12 @@ use strict;
 use warnings;
 use RmlUi;
 
-my $font = shift or die "Usage: $0 /path/to/font.ttf\n";
+my $font = shift;
 my $ctx = RmlUi::open_window(title => 'RmlUi native window', width => 640, height => 400);
-RmlUi::load_font_face($font) or die "Cannot load font: $font\n";
-# Use the actual family name from the font file, optionally passed as arg 2.
-my $family = shift // 'DejaVu Sans';
+my $family = shift // (defined $font ? "DejaVu Sans" : "LatoLatin");
+if (defined $font) {
+    RmlUi::load_font_face($font) or die "Cannot load font: $font\n";
+}
 my $doc = $ctx->load_document_from_string(qq{
 <rml><head><style>
 body { font-family: "$family"; font-size: 22px; color: white;

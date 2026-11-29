@@ -22,3 +22,4 @@ Revision history for RmlUi
     - Add defer() for safe DOM mutations after native event dispatch.
     - Support bounded native event waits shortened by RmlUi update deadlines.
     - Decode native image textures with bundled stb_image and premultiply alpha.
+    - Bundle OFL LatoLatin faces for native windows with an opt-out.

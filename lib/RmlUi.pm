@@ -5,10 +5,13 @@ use warnings;
 use XSLoader;
 use Scalar::Util qw(blessed looks_like_number);
 use POSIX ();
+use File::Basename qw(dirname);
+use File::Spec;
 
 our $VERSION = '0.01';
 XSLoader::load(__PACKAGE__, $VERSION);
 
+my $font_dir = File::Spec->catdir(dirname(File::Spec->rel2abs(__FILE__)), 'RmlUi', 'fonts');
 my %callbacks;
 my $render_backend;
 my $system_backend;
@@ -316,7 +319,7 @@ sub open_window {
     die "RmlUi cannot be entered from a host callback" if $_host_callback;
     die "RmlUi is already initialized" if is_initialized();
     die "Expected named window options" if @_ % 2;
-    my %options = (title => 'RmlUi', width => 800, height => 600, resizable => 1);
+    my %options = (title => 'RmlUi', width => 800, height => 600, resizable => 1, default_font => 1);
     my %seen;
     while (@_) {
         my ($key, $value) = splice @_, 0, 2;
@@ -334,6 +337,13 @@ sub open_window {
     my $ok = eval {
         $context = create_context('main', $options{width}, $options{height})
             or die "Native context creation failed";
+        if ($options{default_font}) {
+            for my $style (qw(Regular Bold Italic BoldItalic)) {
+                my $path = File::Spec->catfile($font_dir, "LatoLatin-$style.ttf");
+                RmlUi::load_font_face($path) or die "Cannot load bundled font: $path";
+            }
+            $context->_set_root_font("LatoLatin") or die "Cannot set default font";
+        }
         1;
     };
     unless ($ok) {
@@ -431,7 +441,14 @@ available inside event listeners, not renderer or system callbacks.
 C<open_window(title =E<gt> 'Example', width =E<gt> 800, height =E<gt> 600)>
 initializes the bundled backend and returns its context. It must be called
 on the main application thread before any other initialization. Only one
-window and context are supported in this checkpoint. Call the context's
+window and context are supported in this checkpoint. By default, the
+bundled LatoLatin regular, bold, italic and bold-italic faces are loaded
+and the context root supplies LatoLatin as its inherited font family.
+Documents can override the font-family in RCSS, and additional fonts
+can be loaded normally. Pass C<default_font =E<gt> 0> to skip the bundled
+fonts. The headless and application-supplied backends are unchanged.
+The fonts are distributed under the SIL Open Font License 1.1.
+Call the context's
 C<process_events> until it returns false, then C<shutdown>. The context's
 C<render> presents the frame automatically. The bundled backend loads PNG, JPEG, BMP, TGA and GIF (first frame)
 textures from RmlUi's file interface. Include a C<head> element in RML

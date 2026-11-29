@@ -15,7 +15,7 @@ ok(!eval { $headless->process_events; 1 }, 'headless has no window event queue')
 RmlUi::shutdown();
 
 SKIP: {
-    skip 'set RMLUI_TEST_WINDOW=1 to exercise an actual desktop window', 15
+    skip 'set RMLUI_TEST_WINDOW=1 to exercise an actual desktop window', 19
         unless $ENV{RMLUI_TEST_WINDOW};
     my $ctx = RmlUi::open_window(title => 'RmlUi native smoke', width => 320, height => 240);
     ok($ctx && $ctx->is_valid, 'native context');
@@ -23,6 +23,16 @@ SKIP: {
     ok($size[0] > 0 && $size[1] > 0, 'physical window size');
     my $doc = $ctx->load_document_from_string('<rml><body style="background-color: #345678"><div id="target" style="display:block;width:100px;height:100px;background-color:#ffffff"/></body></rml>');
     ok($doc, 'native document');
+    my $text_doc = $ctx->load_document_from_string('<rml><body><div id="text" style="display:inline-block;">Hello <b>world</b></div></body></rml>');
+    ok($text_doc, 'document with default text');
+    $text_doc->show;
+    $ctx->update;
+    my $text = $text_doc->get_element_by_id('text');
+    ok($text, 'text element found');
+    my ($w, $h) = $text->client_size;
+    ok($w > 0, 'bundled font supplies text width');
+    ok($h > 0, 'bundled font supplies text height');
+    $text_doc->close;
     $doc->show;
     ok($ctx->process_events, 'poll native events');
     ok($ctx->update, 'layout');
