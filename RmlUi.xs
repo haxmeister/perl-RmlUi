@@ -752,6 +752,14 @@ MODULE = RmlUi PACKAGE = RmlUi
 
 PROTOTYPES: DISABLE
 
+bool
+_valid_elapsed_time(value)
+    double value
+    CODE:
+        RETVAL = std::isfinite(value) && value >= 0;
+    OUTPUT:
+        RETVAL
+
 SV *
 version()
     CODE:

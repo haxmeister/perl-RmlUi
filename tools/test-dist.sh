@@ -12,10 +12,10 @@ trap 'exit 1' HUP INT TERM
 
 "$PERL_BIN" Makefile.PL
 "$MAKE_BIN" dist
-archive="$root/RmlUi-0.01.tar.gz"
+archive="$root/RmlUi-0.02.tar.gz"
 test -f "$archive"
 tar -xzf "$archive" -C "$work"
-cd "$work/RmlUi-0.01"
+cd "$work/RmlUi-0.02"
 prefix="$work/install"
 "$PERL_BIN" Makefile.PL INSTALL_BASE="$prefix"
 "$MAKE_BIN"

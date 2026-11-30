@@ -4,11 +4,10 @@ use strict;
 use warnings;
 use XSLoader;
 use Scalar::Util qw(blessed looks_like_number);
-use POSIX ();
 use File::Basename qw(dirname);
 use File::Spec;
 
-our $VERSION = '0.01';
+our $VERSION = '0.02';
 XSLoader::load(__PACKAGE__, $VERSION);
 
 my $font_dir = File::Spec->catdir(dirname(File::Spec->rel2abs(__FILE__)), 'RmlUi', 'fonts');
@@ -78,9 +77,11 @@ sub _system_call {
     my $value = $backend->$method(@args);
     if ($method eq 'get_elapsed_time') {
         die "get_elapsed_time must return finite nonnegative seconds"
-            unless defined $value && !ref($value) && looks_like_number($value)
-                && POSIX::isfinite(0 + $value) && $value >= 0;
-        return 0 + $value;
+            unless defined $value && !ref($value) && looks_like_number($value);
+        my $seconds = 0 + $value;
+        die "get_elapsed_time must return finite nonnegative seconds"
+            unless _valid_elapsed_time($seconds);
+        return $seconds;
     }
     if ($method eq 'translate_string' || $method eq 'join_path' ||
         $method eq 'get_clipboard_text') {

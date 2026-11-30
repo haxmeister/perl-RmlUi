@@ -41,4 +41,4 @@ inc/
 # cpanfile.snapshot
 
 /RmlUi.c
-/RmlUi-0.01/
+/RmlUi-[0-9]*/

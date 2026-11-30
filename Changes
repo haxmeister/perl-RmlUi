@@ -1,5 +1,11 @@
 Revision history for RmlUi
 
+0.02 (unreleased)
+    - Fix custom clock validation on older Perl versions by replacing
+      POSIX::isfinite with native C++ validation (GitHub issue #1).
+    - Preserve rejection of nonnumeric, negative and nonfinite clock values.
+    - Thanks to Slaven Rezic (eserte) for reporting the issue.
+
 0.01  2026-11-29
     - First public release, targeting RmlUi 6.3.
     - Initial headless C++ XS runtime, context, document and DOM bindings.

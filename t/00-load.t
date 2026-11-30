@@ -3,7 +3,7 @@ use warnings;
 use Test::More;
 use RmlUi;
 
-is($RmlUi::VERSION, '0.01', 'Perl binding version');
+is($RmlUi::VERSION, '0.02', 'Perl binding version');
 like(RmlUi::version(), qr/^6\.3(?:$|[. -])/, 'native version');
 ok(!RmlUi::is_initialized(), 'not initialized on import');
 ok(RmlUi::initialize(), 'initialize');

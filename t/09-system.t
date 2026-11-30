@@ -42,7 +42,25 @@ weaken($weak);
 ok(RmlUi::initialize(system => $system), 'custom system installed');
 ok(RmlUi::initialize(), 'idempotent initialize');
 ok(!eval { RmlUi::initialize(system => $system); 1 }, 'cannot replace live system');
-is(RmlUi::elapsed_time(), 10, 'custom native clock');
+{
+    # The binding must not rely on POSIX::isfinite, absent on older Perls.
+    no warnings qw(redefine once);
+    local *POSIX::isfinite = sub { die "Unexpected POSIX::isfinite call" };
+    is(RmlUi::elapsed_time(), 10, 'custom native clock without POSIX isfinite');
+}
+for my $case (
+    [undef, 'undefined'], [[], 'reference'], ['not numeric', 'nonnumeric'],
+    [-1, 'negative'], ['Inf', 'infinity'], ['-Inf', 'negative infinity'],
+    ['NaN', 'NaN'],
+) {
+    $system->{now} = $case->[0];
+    my $ok = eval { RmlUi::elapsed_time(); 1 };
+    ok(!$ok, "$case->[1] clock value rejected");
+    like($@, qr/get_elapsed_time must return finite nonnegative seconds/,
+        "$case->[1] validation error");
+}
+$system->{now} = 10;
+is(RmlUi::elapsed_time(), 10, 'clock recovers after invalid values');
 $system->{now} = 12.5;
 is(RmlUi::elapsed_time(), 12.5, 'fractional elapsed time');
 $system->{now} = 11;
