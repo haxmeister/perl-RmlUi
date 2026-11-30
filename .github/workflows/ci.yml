@@ -65,3 +65,36 @@ jobs:
         run: |
           xvfb-run -a -s '-screen 0 1280x720x24 +extension GLX' glxinfo -B
           xvfb-run -a -s '-screen 0 1280x720x24 +extension GLX' sh tools/test-dist.sh
+
+  windows:
+    name: Strawberry Perl 5.42 (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shogo82148/actions-setup-perl@v1
+        with:
+          distribution: strawberry
+          perl-version: '5.42'
+      - name: Verify Strawberry toolchain
+        run: |
+          perl -V
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          perl -MConfig -e 'die "Expected Windows Perl 5.42" unless $^O eq "MSWin32" && "$^V" =~ /^v5\.42\./ && $Config{gccversion};'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          c++ --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gmake --version
+      - name: Install configure prerequisites
+        run: cpanm --verbose ExtUtils::MakeMaker Alien::FreeType Alien::RmlUi Alien::SDL3::Native
+      - name: Install remaining prerequisites
+        run: cpanm --verbose --installdeps .
+      - name: Configure
+        run: perl Makefile.PL
+      - name: Build XS
+        run: gmake -j2
+      - name: Run display-independent tests
+        run: gmake test
