@@ -6,6 +6,9 @@ Revision history for RmlUi
     - Remove inherited C-only language-standard flags from C++ builds.
     - Add Strawberry Perl 5.42 to CI for native compilation, linking and
       display-independent tests; retain the existing Linux matrix.
+    - Correct application document loaders to throw on failure instead of
+      returning before the error check; add display-independent regression tests.
+    - Synchronize component module versions and verify them in the load test.
     - Thanks to Chad Granum for the CPAN Testers report.
 
 0.02  2026-11-29
