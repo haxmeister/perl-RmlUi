@@ -1,5 +1,13 @@
 Revision history for RmlUi
 
+0.03  (unreleased)
+    - Fix a Windows/MinGW C++ math header conflict with Perl's isnan
+      macro (CPAN Testers report da350eb8-ec76-11f1-a965-e93c54fa3f45).
+    - Remove inherited C-only language-standard flags from C++ builds.
+    - Add Strawberry Perl 5.42 to CI for native compilation, linking and
+      display-independent tests; retain the existing Linux matrix.
+    - Thanks to Chad Granum for the CPAN Testers report.
+
 0.02  2026-11-29
     - Fix custom clock validation on older Perl versions by replacing
       POSIX::isfinite with native C++ validation (GitHub issue #1).
