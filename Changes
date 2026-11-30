@@ -1,6 +1,6 @@
 Revision history for RmlUi
 
-0.02 (unreleased)
+0.02  2026-11-29
     - Fix custom clock validation on older Perl versions by replacing
       POSIX::isfinite with native C++ validation (GitHub issue #1).
     - Preserve rejection of nonnumeric, negative and nonfinite clock values.
