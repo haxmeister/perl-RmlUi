@@ -1,5 +1,7 @@
 # RmlUi
 
+[![CI](https://github.com/haxmeister/perl-RmlUi/actions/workflows/ci.yml/badge.svg)](https://github.com/haxmeister/perl-RmlUi/actions/workflows/ci.yml)
+
 Native C++ XS bindings for the RmlUi user interface library.
 
 RmlUi 0.02 provides native desktop and headless UI support. The bindings provide contexts, documents, DOM lookup and mutation, and borrowed-object lifetime checks. The headless runtime does not require a display or event loop. Perl event listeners, copied event snapshots, and safe callback exception propagation are included. Font loading, explicit input processing and layout inspection are available. DOM construction and event propagation controls are available. Application-defined rendering backends are supported through the basic and advanced renderer contract; see RmlUi::Renderer. Optional host system services are supported; see RmlUi::System. A bundled SDL3/OpenGL backend provides native window creation and presentation.
@@ -39,3 +41,7 @@ $app->run;
 ## Release verification (Unix)
 
 From the repository root, run `RMLUI_TEST_WINDOW=1 sh tools/test-dist.sh` on a graphical desktop. Omit `RMLUI_TEST_WINDOW` for a headless test. The script generates the CPAN tarball, builds and tests it in a temporary directory, installs it into a temporary prefix, and loads the installed modules and fonts outside the source tree. It does not install RmlUi globally or upload anything. The tarball remains in the repository root for release.
+
+## Continuous integration
+
+GitHub Actions tests threaded Perl 5.16, 5.18, 5.20, 5.22, 5.32, 5.40 and 5.44, plus non-threaded Perl 5.44, on Ubuntu 24.04. Each job installs CPAN prerequisites, builds and tests without a display, then tests the complete graphical suite and staged distribution installation under Xvfb and Mesa software rendering. The workflow runs on pushes, pull requests and manual dispatches; failures are not ignored.
