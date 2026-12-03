@@ -40,7 +40,7 @@ $app->run;
 
 ## Release verification (Unix)
 
-From the repository root, run `RMLUI_TEST_WINDOW=1 sh tools/test-dist.sh` on a graphical desktop. Omit `RMLUI_TEST_WINDOW` for a headless test. The script generates the CPAN tarball, builds and tests it in a temporary directory, installs it into a temporary prefix, and loads the installed modules and fonts outside the source tree. It does not install RmlUi globally or upload anything. The tarball remains in the repository root for release.
+From a Git checkout (developer tools are not shipped to CPAN), run `RMLUI_TEST_WINDOW=1 sh tools/test-dist.sh` on a graphical desktop. Omit `RMLUI_TEST_WINDOW` for a headless test. The script generates the CPAN tarball, builds and tests it in a temporary directory, installs it into a temporary prefix, and loads the installed modules and fonts outside the source tree. It does not install RmlUi globally or upload anything. The tarball remains in the repository root for release.
 
 ## Continuous integration
 

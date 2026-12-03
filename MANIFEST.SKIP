@@ -1,0 +1,13 @@
+#!include_default
+# Repository-only files and developer utilities.
+^\.
+^tools(?:/|$)
+^MANIFEST\.SKIP$
+# Generated build files and release staging directories.
+^(?:_alien|_build|blib|local|build|dist)(?:/|$)
+^(?:Makefile(?:\.old)?|MYMETA\.(?:json|yml)|pm_to_blib(?:\.ts)?)$
+^RmlUi\.(?:c|xsc)$
+\.(?:o|obj|a|lib|bs|dll|dylib|exe|pdb|xsc)$
+\.so(?:\.\d+)*$
+\.(?:tar\.gz|tar\.bz2|tar\.xz|tgz|zip)$
+^(?:RmlUi|Alien-(?:FreeType|RmlUi|SDL3-Native))-\d[^/]*(?:/|$)

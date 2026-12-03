@@ -15,6 +15,7 @@ trap 'exit 1' HUP INT TERM
 version=$("$PERL_BIN" -MExtUtils::MakeMaker -e 'print MM->parse_version("lib/RmlUi.pm")')
 archive="$root/RmlUi-$version.tar.gz"
 test -f "$archive"
+sh "$root/tools/check-dist.sh" "$archive"
 tar -xzf "$archive" -C "$work"
 cd "$work/RmlUi-$version"
 prefix="$work/install"

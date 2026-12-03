@@ -9,6 +9,8 @@ Revision history for RmlUi
     - Correct application document loaders to throw on failure instead of
       returning before the error check; add display-independent regression tests.
     - Synchronize component module versions and verify them in the load test.
+    - Exclude repository-only files and generated build artifacts from CPAN
+      distributions; verify exact release archive membership in CI.
     - Thanks to Chad Granum for the CPAN Testers report.
 
 0.02  2026-11-29
