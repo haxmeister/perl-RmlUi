@@ -35,6 +35,11 @@ sub context {
     return $self->{context};
 }
 
+sub window {
+    my ($self) = @_;
+    return $self->context->window;
+}
+
 sub load_document {
     my ($self, @args) = @_;
     my $document = $self->context->load_document(@args)
@@ -157,6 +162,11 @@ Throws on initialization failure or if another runtime is active.
 Returns the underlying RmlUi::Context for lower-level operations.
 Do not close the context or call RmlUi::shutdown directly while using
 the application; use quit or close instead.
+
+=head2 window
+
+Returns the borrowed native window object from the current context.
+See L<RmlUi/NATIVE WINDOW CONTROL>.
 
 =head2 load_document($path)
 

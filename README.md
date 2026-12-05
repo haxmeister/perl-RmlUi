@@ -26,6 +26,25 @@ The bundled SDL3/OpenGL 3.3 backend uses Alien::SDL3::Native and upstream RmlUi 
 
 Include a `<head>` element in RML documents that reference relative assets; RmlUi 6.3 records the document source URL while parsing the head.
 
+## Native window control
+
+```perl
+my $ctx = RmlUi::open_window(
+    title => 'Panel', width => 640, height => 36,
+    x => 0, y => 0, borderless => 1, hidden => 1,
+);
+my $window = $ctx->window;
+my $native = $window->native_handle;
+# On X11, $native->{window} is the XID; configure it before showing.
+$window->show;
+```
+
+Window objects are borrowed and invalidated by shutdown. The API also supports
+hide, is_visible, is_borderless, position, size, set_position and set_size.
+Positions and sizes are window-manager requests; size uses logical window
+units. Native handles on non-X11 drivers currently report only the platform.
+The backend remains single-window and independent of any Perl event loop.
+
 ## Desktop applications
 
 ```perl

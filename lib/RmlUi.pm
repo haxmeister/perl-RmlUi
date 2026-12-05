@@ -3,7 +3,7 @@ package RmlUi;
 use strict;
 use warnings;
 use XSLoader;
-use Scalar::Util qw(blessed looks_like_number);
+use Scalar::Util qw(blessed looks_like_number refaddr);
 use File::Basename qw(dirname);
 use File::Spec;
 
@@ -323,7 +323,9 @@ sub open_window {
     die "RmlUi cannot be entered from a host callback" if $_host_callback;
     die "RmlUi is already initialized" if is_initialized();
     die "Expected named window options" if @_ % 2;
-    my %options = (title => 'RmlUi', width => 800, height => 600, resizable => 1, default_font => 1);
+    my %options = (title => 'RmlUi', width => 800, height => 600,
+        resizable => 1, default_font => 1, borderless => 0, hidden => 0,
+        x => undef, y => undef);
     my %seen;
     while (@_) {
         my ($key, $value) = splice @_, 0, 2;
@@ -336,7 +338,14 @@ sub open_window {
             $options{$key} =~ /\A[0-9]+\z/ && $options{$key} > 0 && $options{$key} <= 2147483647;
     }
     die "Invalid window title" unless defined $options{title} && !ref($options{title});
-    _initialize_window($options{title}, $options{width}, $options{height}, $options{resizable} ? 1 : 0);
+    my $positioned = exists $seen{x} || exists $seen{y};
+    if ($positioned) {
+        _validate_window_pair('position', $options{x}, $options{y});
+    }
+    _initialize_window($options{title}, $options{width}, $options{height},
+        $options{resizable} ? 1 : 0, $options{borderless} ? 1 : 0,
+        $options{hidden} ? 1 : 0, $positioned ? 1 : 0,
+        $positioned ? $options{x} : 0, $positioned ? $options{y} : 0);
     my $context;
     my $ok = eval {
         $context = create_context('main', $options{width}, $options{height})
@@ -357,6 +366,18 @@ sub open_window {
     }
     $window_token = [];
     return $context;
+}
+
+# SDL accepts signed C int coordinates and positive C int dimensions.
+sub _validate_window_pair {
+    my ($kind, @values) = @_;
+    die "Expected two window $kind values" unless @values == 2;
+    for my $value (@values) {
+        die "Invalid window $kind" unless defined $value && !ref($value) &&
+            $value =~ /\A-?[0-9]+\z/ && $value >= -2147483648 &&
+            $value <= 2147483647 && ($kind ne 'size' || $value > 0);
+    }
+    return;
 }
 
 sub CLONE {
@@ -385,6 +406,58 @@ sub CLONE_SKIP { 1 }
 
 package RmlUi::Context;
 our @ISA = ('RmlUi::_Handle');
+
+sub window {
+    my ($self) = @_;
+    die "Invalid RmlUi context" unless $self->is_valid;
+    my $token = RmlUi::_window_token();
+    return undef unless defined $token;
+    return bless { token => $token }, 'RmlUi::Window';
+}
+
+package RmlUi::Window;
+
+# The token identifies the native runtime, not the context. Destroying
+# a Perl window wrapper never destroys the native window.
+sub CLONE_SKIP { 1 }
+
+sub is_valid {
+    my ($self) = @_;
+    my $token = RmlUi::_window_token();
+    return defined($token) && defined($self->{token}) &&
+        Scalar::Util::refaddr($token) == Scalar::Util::refaddr($self->{token}) &&
+        RmlUi::is_initialized() ? 1 : 0;
+}
+
+sub _check {
+    die "Invalid RmlUi window" unless $_[0]->is_valid;
+    die "RmlUi cannot be entered from a host callback" if $RmlUi::_host_callback;
+    return;
+}
+
+sub show { $_[0]->_check; RmlUi::_window_set_visible(1); return }
+sub hide { $_[0]->_check; RmlUi::_window_set_visible(0); return }
+sub is_visible { $_[0]->_check; return RmlUi::_window_visible() }
+sub is_borderless { $_[0]->_check; return RmlUi::_window_borderless() }
+sub position { $_[0]->_check; return RmlUi::_window_position() }
+sub size { $_[0]->_check; return RmlUi::_window_size() }
+sub native_handle { $_[0]->_check; return RmlUi::_window_native_handle() }
+
+sub set_position {
+    my ($self, @values) = @_;
+    $self->_check;
+    RmlUi::_validate_window_pair('position', @values);
+    RmlUi::_window_set_position(@values);
+    return;
+}
+
+sub set_size {
+    my ($self, @values) = @_;
+    $self->_check;
+    RmlUi::_validate_window_pair('size', @values);
+    RmlUi::_window_set_size(@values);
+    return;
+}
 
 package RmlUi::Element;
 our @ISA = ('RmlUi::_Handle');
@@ -436,6 +509,43 @@ For lower-level control or a custom backend:
     $context->update;
     $context->close;
     RmlUi::shutdown();
+
+=head1 NATIVE WINDOW CONTROL
+
+    my $ctx = RmlUi::open_window(
+        title => 'Panel', width => 640, height => 36,
+        x => 0, y => 0, borderless => 1, hidden => 1,
+    );
+    my $window = $ctx->window;
+    my $native = $window->native_handle;
+    # Configure platform-specific properties while the window is hidden.
+    $window->show;
+
+C<open_window> accepts optional C<borderless> and C<hidden> flags
+(default false), plus signed integer C<x> and C<y> coordinates (both
+must be supplied together). The existing defaults and return type are
+unchanged. Position requests depend on the video driver and window manager.
+
+C<< $ctx->window >> returns a borrowed RmlUi::Window object for the
+bundled native backend, or undef for a valid headless context. The object
+is valid until runtime shutdown, even if the context is removed. It never
+owns or destroys the native window. Use C<is_valid> to check its lifetime.
+Old objects cannot access a later runtime.
+
+Window methods: C<show>, C<hide>, C<is_visible>, C<is_borderless>,
+C<position>, C<size>, C<set_position($x, $y)>, C<set_size($w, $h)> and
+C<native_handle>. Position and size getters return two values in list
+context. Sizes are SDL logical window units, not necessarily framebuffer
+pixels; C<< $ctx->dimensions >> reports context pixel dimensions.
+Move and resize are requests; process events to receive native changes.
+Native operation failures throw exceptions. Call outside native callbacks,
+on the main application thread.
+
+C<native_handle> returns a new hash reference containing C<platform>
+(the SDL video driver name). On X11 it also includes C<window> (the
+numeric XID) and C<screen> when available. Other drivers currently return
+only the platform name. No native pointer ownership is transferred.
+The XID is borrowed and must not be destroyed by the caller.
 
 =head1 DESCRIPTION
 
