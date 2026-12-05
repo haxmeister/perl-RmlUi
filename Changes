@@ -1,9 +1,12 @@
 Revision history for RmlUi
 
-Next release (unreleased)
+0.04  2026-12-05
     - Add hidden/borderless window creation and optional initial position.
     - Expose borrowed native window objects, visibility, position, size,
       and X11 window identifiers without an X11 library dependency.
+    - Make native window control available through RmlUi::Application.
+    - Add regression tests for options, visibility and stale window objects.
+    - Improve the README and window API documentation.
 
 0.03  2026-11-30
     - Fix a Windows/MinGW C++ math header conflict with Perl's isnan

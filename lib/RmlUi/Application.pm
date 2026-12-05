@@ -3,7 +3,7 @@ package RmlUi::Application;
 use strict;
 use warnings;
 
-our $VERSION = '0.03';
+our $VERSION = '0.04';
 use Carp qw(croak);
 
 sub new {
@@ -153,8 +153,9 @@ Use on the main application thread.
 
 =head2 new(%options)
 
-Opens the window. Accepts the same options as L<RmlUi/open_window>,
-including title, width, height, resizable and default_font.
+Opens a native window. Accepts the same options as C<RmlUi::open_window>,
+including title, width, height, resizable, default_font, borderless,
+hidden, x and y. See L<RmlUi/NATIVE WINDOW CONTROL> for defaults and examples.
 Throws on initialization failure or if another runtime is active.
 
 =head2 context
@@ -165,8 +166,9 @@ the application; use quit or close instead.
 
 =head2 window
 
-Returns the borrowed native window object from the current context.
-See L<RmlUi/NATIVE WINDOW CONTROL>.
+Returns the native window object. Use it to show, hide, move or resize
+the desktop window, or get its native ID. It becomes invalid when the
+application closes. See L<RmlUi/NATIVE WINDOW CONTROL>.
 
 =head2 load_document($path)
 
