@@ -7,7 +7,7 @@ use Scalar::Util qw(blessed looks_like_number refaddr);
 use File::Basename qw(dirname);
 use File::Spec;
 
-our $VERSION = '0.04';
+our $VERSION = '0.05';
 XSLoader::load(__PACKAGE__, $VERSION);
 
 my $font_dir = File::Spec->catdir(dirname(File::Spec->rel2abs(__FILE__)), 'RmlUi', 'fonts');
