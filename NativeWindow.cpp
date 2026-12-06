@@ -68,7 +68,7 @@ public:
                 p[channel] = static_cast<stbi_uc>((unsigned(p[channel]) * p[3] + 127) / 255);
         }
         images.insert_or_assign(source, std::move(image));
-        Rml::ReleaseTexture(source);
+        Rml::ReleaseTexture(source, this);
         return true;
     }
 
@@ -77,7 +77,7 @@ public:
         Rml::String source = Rml::String(image_prefix) + name;
         auto it = images.find(source);
         if (it == images.end()) return false;
-        Rml::ReleaseTexture(source);
+        Rml::ReleaseTexture(source, this);
         images.erase(it);
         return true;
     }
@@ -129,42 +129,72 @@ public:
     }
 };
 
-SDL_Window* window = nullptr;
-SDL_GLContext gl = nullptr;
-bool sdl_started = false;
-bool gl_loaded = false;
-bool running = false;
-std::unique_ptr<SystemInterface_SDL> system_interface;
-std::unique_ptr<WindowRenderer> renderer;
-std::unique_ptr<TextInputMethodEditor_SDL> ime;
+// SDL video and the GL loader belong to the runtime, not a window.
+struct RuntimeState {
+    bool sdl_started = false;
+    bool gl_loaded = false;
+    std::unique_ptr<SystemInterface_SDL> system_interface;
+};
+
+// Keep the window's resources together. The single-window entry points
+// below are retained while the ownership and routing are separated.
+struct WindowState {
+    SDL_Window* window = nullptr;
+    SDL_GLContext gl = nullptr;
+    bool running = false;
+    std::unique_ptr<WindowRenderer> renderer;
+    std::unique_ptr<TextInputMethodEditor_SDL> ime;
+};
+
+RuntimeState runtime;
+WindowState primary;
+
+// SDL owns one event queue. Resolve its target before invoking RmlUi.
+int DispatchEvent(WindowState& state, Rml::Context* context, SDL_Event& event) {
+    if (event.type == SDL_EVENT_QUIT) {
+        state.running = false;
+        return -1;
+    }
+    if (SDL_GetWindowFromEvent(&event) != state.window)
+        return 1;
+    if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+        state.running = false;
+        return -1;
+    }
+    if (event.type == SDL_EVENT_TEXT_EDITING)
+        state.ime->HandleEdit(event.edit);
+    else
+        RmlSDL::InputEventHandler(context, state.window, event);
+    return 1;
+}
 }
 
 namespace NativeWindow {
-bool Active() { return window && renderer; }
+bool Active() { return primary.window && primary.renderer; }
 
 bool SetImage(const Rml::String& name, int width, int height,
     const unsigned char* data, size_t length) {
-    return Active() && renderer->SetImage(name, width, height, data, length);
+    return Active() && primary.renderer->SetImage(name, width, height, data, length);
 }
 
 bool RemoveImage(const Rml::String& name) {
-    return Active() && renderer->RemoveImage(name);
+    return Active() && primary.renderer->RemoveImage(name);
 }
 
 void Close() {
     // RmlUi must have released all geometry and textures first.
-    renderer.reset();
-    ime.reset();
-    system_interface.reset();
-    if (gl_loaded) RmlGL3::Shutdown();
-    gl_loaded = false;
-    if (gl) SDL_GL_DestroyContext(gl);
-    gl = nullptr;
-    if (window) SDL_DestroyWindow(window);
-    window = nullptr;
-    if (sdl_started) SDL_QuitSubSystem(SDL_INIT_VIDEO);
-    sdl_started = false;
-    running = false;
+    primary.renderer.reset();
+    primary.ime.reset();
+    runtime.system_interface.reset();
+    if (runtime.gl_loaded) RmlGL3::Shutdown();
+    runtime.gl_loaded = false;
+    if (primary.gl) SDL_GL_DestroyContext(primary.gl);
+    primary.gl = nullptr;
+    if (primary.window) SDL_DestroyWindow(primary.window);
+    primary.window = nullptr;
+    if (runtime.sdl_started) SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    runtime.sdl_started = false;
+    primary.running = false;
 }
 
 bool Open(const char* title, int width, int height, bool resizable, bool borderless, bool hidden,
@@ -176,7 +206,7 @@ bool Open(const char* title, int width, int height, bool resizable, bool borderl
     };
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
         return fail("SDL video initialization failed");
-    sdl_started = true;
+    runtime.sdl_started = true;
     SDL_GL_ResetAttributes();
     if (!SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE) ||
         !SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3) ||
@@ -203,91 +233,81 @@ bool Open(const char* title, int width, int height, bool resizable, bool borderl
         (!positioned ||
             (SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, x) &&
              SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, y)));
-    if (configured) window = SDL_CreateWindowWithProperties(props);
+    if (configured) primary.window = SDL_CreateWindowWithProperties(props);
     SDL_DestroyProperties(props);
-    if (!window) return fail("SDL window creation failed");
-    gl = SDL_GL_CreateContext(window);
-    if (!gl || !SDL_GL_MakeCurrent(window, gl))
+    if (!primary.window) return fail("SDL window creation failed");
+    primary.gl = SDL_GL_CreateContext(primary.window);
+    if (!primary.gl || !SDL_GL_MakeCurrent(primary.window, primary.gl))
         return fail("OpenGL context creation failed");
     SDL_GL_SetSwapInterval(1);
     if (!RmlGL3::Initialize(&error)) {
         Close();
         return false;
     }
-    gl_loaded = true;
-    renderer.reset(new WindowRenderer);
-    if (!*renderer) {
+    runtime.gl_loaded = true;
+    primary.renderer.reset(new WindowRenderer);
+    if (!*primary.renderer) {
         error = "OpenGL renderer initialization failed";
         Close();
         return false;
     }
-    system_interface.reset(new SystemInterface_SDL(window));
-    ime.reset(new TextInputMethodEditor_SDL);
-    running = true;
+    runtime.system_interface.reset(new SystemInterface_SDL(primary.window));
+    primary.ime.reset(new TextInputMethodEditor_SDL);
+    primary.running = true;
     return true;
 }
 
 void InstallInterfaces() {
-    Rml::SetRenderInterface(renderer.get());
-    Rml::SetSystemInterface(system_interface.get());
-    Rml::SetTextInputHandler(ime.get());
+    Rml::SetRenderInterface(primary.renderer.get());
+    Rml::SetSystemInterface(runtime.system_interface.get());
+    Rml::SetTextInputHandler(primary.ime.get());
 }
 Rml::Vector2i Dimensions() {
     int w = 0, h = 0;
-    SDL_GetWindowSizeInPixels(window, &w, &h);
+    SDL_GetWindowSizeInPixels(primary.window, &w, &h);
     return {w, h};
 }
 float DisplayScale() {
-    const float scale = SDL_GetWindowDisplayScale(window);
+    const float scale = SDL_GetWindowDisplayScale(primary.window);
     return scale > 0 ? scale : 1.f;
 }
 
-bool Show() { return SDL_ShowWindow(window); }
-bool Hide() { return SDL_HideWindow(window); }
-bool Visible() { return !(SDL_GetWindowFlags(window) & SDL_WINDOW_HIDDEN); }
-bool Borderless() { return (SDL_GetWindowFlags(window) & SDL_WINDOW_BORDERLESS) != 0; }
-bool Position(int& x, int& y) { return SDL_GetWindowPosition(window, &x, &y); }
-bool Size(int& width, int& height) { return SDL_GetWindowSize(window, &width, &height); }
-bool SetPosition(int x, int y) { return SDL_SetWindowPosition(window, x, y); }
-bool SetSize(int width, int height) { return SDL_SetWindowSize(window, width, height); }
+bool Show() { return SDL_ShowWindow(primary.window); }
+bool Hide() { return SDL_HideWindow(primary.window); }
+bool Visible() { return !(SDL_GetWindowFlags(primary.window) & SDL_WINDOW_HIDDEN); }
+bool Borderless() { return (SDL_GetWindowFlags(primary.window) & SDL_WINDOW_BORDERLESS) != 0; }
+bool Position(int& x, int& y) { return SDL_GetWindowPosition(primary.window, &x, &y); }
+bool Size(int& width, int& height) { return SDL_GetWindowSize(primary.window, &width, &height); }
+bool SetPosition(int x, int y) { return SDL_SetWindowPosition(primary.window, x, y); }
+bool SetSize(int width, int height) { return SDL_SetWindowSize(primary.window, width, height); }
 const char* Platform() { return SDL_GetCurrentVideoDriver(); }
 unsigned long long X11Window() {
     return static_cast<unsigned long long>(SDL_GetNumberProperty(
-        SDL_GetWindowProperties(window), SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0));
+        SDL_GetWindowProperties(primary.window), SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0));
 }
 int X11Screen() {
     return static_cast<int>(SDL_GetNumberProperty(
-        SDL_GetWindowProperties(window), SDL_PROP_WINDOW_X11_SCREEN_NUMBER, -1));
+        SDL_GetWindowProperties(primary.window), SDL_PROP_WINDOW_X11_SCREEN_NUMBER, -1));
 }
 const char* Error() { return SDL_GetError(); }
 
 int Poll(Rml::Context* context, int wait_ms) {
-    if (!running) return -1;
+    if (!primary.running) return -1;
     SDL_Event event;
     const bool received = wait_ms > 0 ? SDL_WaitEventTimeout(&event, wait_ms) : SDL_PollEvent(&event);
     if (!received) return 0;
-    if (event.type == SDL_EVENT_QUIT ||
-        (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
-         event.window.windowID == SDL_GetWindowID(window))) {
-        running = false;
-        return -1;
-    }
-    if (event.type == SDL_EVENT_TEXT_EDITING)
-        ime->HandleEdit(event.edit);
-    else
-        RmlSDL::InputEventHandler(context, window, event);
-    return 1;
+    return DispatchEvent(primary, context, event);
 }
 
 bool Render(Rml::Context* context) {
-    if (!SDL_GL_MakeCurrent(window, gl)) return false;
+    if (!SDL_GL_MakeCurrent(primary.window, primary.gl)) return false;
     const auto size = Dimensions();
     if (size.x <= 0 || size.y <= 0) return true;
-    renderer->SetViewport(size.x, size.y);
-    renderer->Clear();
-    renderer->BeginFrame();
+    primary.renderer->SetViewport(size.x, size.y);
+    primary.renderer->Clear();
+    primary.renderer->BeginFrame();
     const bool ok = context->Render();
-    renderer->EndFrame();
-    return SDL_GL_SwapWindow(window) && ok;
+    primary.renderer->EndFrame();
+    return SDL_GL_SwapWindow(primary.window) && ok;
 }
 }
