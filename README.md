@@ -169,6 +169,22 @@ Include a head element in RML documents that use relative asset paths.
 Use trusted assets; images are limited to 64 MiB per file, 8192 pixels
 per axis and 32 Mi pixels in total.
 
+### In-memory images (new in 0.05)
+
+With the native window open, register tightly packed straight-alpha RGBA
+bytes and use the named source in RML:
+
+```perl
+my $pixels = pack('C4', 255, 80, 20, 255) x (16 * 16);
+RmlUi::set_image_rgba('sample', 16, 16, $pixels)
+    or die 'Invalid image';
+# RML: <img src="?rmlui-image:sample"/>
+```
+
+Reuse image names when updating dynamic content. Remove the referencing
+elements before calling RmlUi::remove_image('sample'). See perldoc RmlUi
+for limits and lifetime rules.
+
 ## Documentation and examples
 
 Run perldoc RmlUi for the API reference, or perldoc RmlUi::Application
