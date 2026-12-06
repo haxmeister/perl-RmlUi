@@ -98,3 +98,48 @@ jobs:
         run: gmake -j2
       - name: Run display-independent tests
         run: gmake test
+
+  freebsd:
+    name: FreeBSD 15 native Perl
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: vmactions/freebsd-vm@c46abacb49f09938ca4e1702d15d836285d694cc # v1.5.9
+        with:
+          release: "15"
+          usesh: true
+          prepare: |
+            pkg install -y cmake gmake pkgconf p5-App-cpanminus curl ca_root_nss \
+              sdl3 xorg-vfbserver mesa-dri glx-utils
+          run: |
+            set -eu
+            perl -V
+            c++ --version
+            cpanm --mirror https://www.cpan.org --mirror-only --verbose ExtUtils::MakeMaker Alien::Build::MM ExtUtils::CBuilder ExtUtils::CppGuess Text::Patch
+            ALIEN_INSTALL_TYPE=system cpanm --mirror https://www.cpan.org --mirror-only --verbose Alien::cmake3 Alien::SDL3::Native
+            perl -MAlien::SDL3::Native -e 'die "Expected system SDL3\n" unless Alien::SDL3::Native->install_type eq "system"; print Alien::SDL3::Native->version, "\n"'
+            export CMAKE_BUILD_PARALLEL_LEVEL=2
+            ALIEN_INSTALL_TYPE=share cpanm --mirror https://www.cpan.org --mirror-only --verbose Alien::FreeType Alien::LunaSVG~0.02 Alien::RmlUi~0.04
+            cpanm --mirror https://www.cpan.org --mirror-only --verbose --installdeps .
+            perl -MAlien::RmlUi=0.04 -e 'die "Expected bundled RmlUi\n" unless Alien::RmlUi->install_type eq "share"; print Alien::RmlUi->libs, "\n"'
+            perl Makefile.PL
+            gmake -j2
+            env -u DISPLAY -u WAYLAND_DISPLAY -u RMLUI_TEST_WINDOW gmake test
+            # Start Xvfb directly: xvfb-run is not required on FreeBSD.
+            Xvfb :99 -screen 0 1280x720x24 +extension GLX -nolisten tcp >/tmp/rmlui-xvfb.log 2>&1 &
+            xvfb_pid=$!
+            trap 'kill "$xvfb_pid" 2>/dev/null || true' EXIT
+            export DISPLAY=:99
+            export SDL_VIDEODRIVER=x11
+            export LIBGL_ALWAYS_SOFTWARE=1
+            attempt=0
+            until glxinfo -B; do
+              attempt=$((attempt + 1))
+              if [ "$attempt" -ge 15 ]; then
+                cat /tmp/rmlui-xvfb.log
+                exit 1
+              fi
+              sleep 1
+            done
+            RMLUI_TEST_WINDOW=1 MAKE=gmake sh tools/test-dist.sh

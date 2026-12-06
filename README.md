@@ -235,3 +235,5 @@ From a Git checkout (developer tools are not shipped to CPAN), run `RMLUI_TEST_W
 ## Continuous integration
 
 GitHub Actions tests threaded Perl 5.16, 5.18, 5.20, 5.22, 5.32, 5.40 and 5.44, plus non-threaded Perl 5.44, on Ubuntu 24.04. Each job installs CPAN prerequisites, builds and tests without a display, then tests the complete graphical suite and staged distribution installation under Xvfb and Mesa software rendering. A Windows job uses Strawberry Perl 5.42 and its MinGW compiler to build and link the XS extension and run the display-independent test suite with gmake. The workflow runs on pushes, pull requests and manual dispatches; failures are not ignored.
+
+The FreeBSD 15 CI job uses native Perl, bundled RmlUi and system SDL3. It builds and runs the headless tests, then tests the graphical suite and staged installation with Xvfb and Mesa software rendering.
