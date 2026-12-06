@@ -26,7 +26,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake pkg-config ca-certificates \
-            libfreetype6-dev fonts-dejavu-core \
+            libfreetype6-dev fonts-dejavu-core adwaita-icon-theme \
             libgl1-mesa-dev libgl1-mesa-dri mesa-utils xvfb xauth \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
             libxfixes-dev libxss-dev libxtst-dev libxkbcommon-dev libxrender-dev \
@@ -46,8 +46,8 @@ jobs:
         env:
           MAKEFLAGS: -j2
         run: |
-          cpanm --verbose ExtUtils::MakeMaker Alien::FreeType Alien::RmlUi Alien::SDL3::Native
-          cpanm --verbose --installdeps .
+          cpanm --mirror https://www.cpan.org --mirror-only --verbose ExtUtils::MakeMaker Alien::FreeType Alien::RmlUi Alien::SDL3::Native
+          cpanm --mirror https://www.cpan.org --mirror-only --verbose --installdeps .
           perl -MAlien::RmlUi -MAlien::SDL3::Native -e 'print "RmlUi: ", Alien::RmlUi->version, "\nSDL3: ", Alien::SDL3::Native->version, "\n"'
       - name: Build and test without a display
         env:
@@ -89,9 +89,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           gmake --version
       - name: Install configure prerequisites
-        run: cpanm --verbose ExtUtils::MakeMaker Alien::FreeType Alien::RmlUi Alien::SDL3::Native
+        run: cpanm --mirror https://www.cpan.org --mirror-only --verbose ExtUtils::MakeMaker Alien::FreeType Alien::RmlUi Alien::SDL3::Native
       - name: Install remaining prerequisites
-        run: cpanm --verbose --installdeps .
+        run: cpanm --mirror https://www.cpan.org --mirror-only --verbose --installdeps .
       - name: Configure
         run: perl Makefile.PL
       - name: Build XS

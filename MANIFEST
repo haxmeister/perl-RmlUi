@@ -14,6 +14,7 @@ RmlUi_Renderer_GL3.cpp
 RmlUi_Renderer_GL3.h
 examples/application.pl
 examples/window.pl
+examples/svg.pl
 lib/RmlUi.pm
 lib/RmlUi/Application.pm
 lib/RmlUi/Input.pm
@@ -40,5 +41,6 @@ t/12-defer.t
 t/13-native-images.t
 t/14-application.t
 t/15-window-control.t
+t/16-svg.t
 third_party/README.md
 third_party/stb_image.h

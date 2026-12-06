@@ -836,6 +836,28 @@ texture-source metadata until shutdown. Do not call these functions from
 event or renderer callbacks. All image data and textures are released
 during native window shutdown. These functions require the native backend.
 
+=head1 SVG IMAGES
+
+RmlUi uses LunaSVG to draw SVG images. Alien::RmlUi 0.04 or newer
+provides this support. No separate Perl SVG library is needed.
+
+Use an SVG element for a file or inline markup:
+
+    <svg src="folder.svg" style="width: 32px; height: 32px;"/>
+    <svg width="32" height="32" viewBox="0 0 32 32">
+        <rect width="32" height="32" fill="red"/>
+    </svg>
+
+You can also draw an SVG as a decorator:
+
+    <div style="width: 32px; height: 32px;
+                decorator: svg(folder.svg);"/>
+
+Use C<svg> instead of C<img> for SVG files. Relative paths are
+resolved from the document or stylesheet. LunaSVG supports many SVG
+drawing features, but it is not a web browser. SVG scripts and
+interactive SVG DOM APIs are not provided. Use trusted local assets.
+
 =head1 LIMITATIONS
 
 One interpreter and thread may own the native runtime at a time.

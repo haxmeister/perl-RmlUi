@@ -185,6 +185,30 @@ Reuse image names when updating dynamic content. Remove the referencing
 elements before calling RmlUi::remove_image('sample'). See perldoc RmlUi
 for limits and lifetime rules.
 
+### SVG images
+
+RmlUi uses LunaSVG to draw SVG images. No separate Perl SVG library is
+needed. Alien::RmlUi 0.04 or newer is required.
+
+Use the RML `svg` element for SVG files or inline markup, or use the
+RCSS `svg()` decorator to draw an SVG inside another element:
+
+```html
+<svg src="folder.svg" style="width: 32px; height: 32px;"/>
+<svg width="32" height="32" viewBox="0 0 32 32">
+    <rect width="32" height="32" fill="red"/>
+</svg>
+<div style="width: 32px; height: 32px; decorator: svg(folder.svg);"/>
+```
+
+Use `svg`, not `img`, for SVG files. Set the size in RCSS to control
+the drawn size. Relative paths are resolved from the RML document or
+stylesheet. SVG support is provided by LunaSVG, not a web browser;
+not every SVG feature is supported. SVG scripts and interactive SVG
+DOM APIs are not provided. Use trusted local assets.
+
+Run `perl -Mblib examples/svg.pl` for a simple native window example.
+
 ## Documentation and examples
 
 Run perldoc RmlUi for the API reference, or perldoc RmlUi::Application
