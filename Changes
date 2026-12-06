@@ -1,5 +1,13 @@
 Revision history for RmlUi
 
+0.05  2026-12-05
+    - Add named in-memory RGBA images to the SDL3/OpenGL backend.
+    - Accept straight-alpha pixel bytes, validate image dimensions and
+      lengths, and convert to premultiplied alpha for native rendering.
+    - Add set_image_rgba and remove_image, with reusable RML image sources
+      and explicit release of unused textures.
+    - Test registration, invalid inputs, replacement and source reuse.
+
 0.04  2026-12-05
     - Add hidden/borderless window creation and optional initial position.
     - Expose borrowed native window objects, visibility, position, size,

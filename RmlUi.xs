@@ -1066,6 +1066,40 @@ load_font_face(path, fallback = false, face_index = 0)
     OUTPUT:
         RETVAL
 
+bool
+set_image_rgba(name, width, height, rgba)
+    SV* name
+    int width
+    int height
+    SV* rgba
+    CODE:
+        require_runtime(aTHX);
+        require_outside_callback(aTHX);
+        if (!NativeWindow::Active())
+            croak("RGBA images require the native window backend");
+        if (!SvOK(name) || SvROK(name) || !SvOK(rgba) || SvROK(rgba))
+            croak("Expected image name and RGBA byte string");
+        {
+            STRLEN length;
+            const auto* pixels = reinterpret_cast<const unsigned char*>(SvPVbyte(rgba, length));
+            auto image_name = text_string(aTHX_ name);
+            RETVAL = NativeWindow::SetImage(image_name, width, height, pixels, length);
+        }
+    OUTPUT:
+        RETVAL
+
+bool
+remove_image(name)
+    SV* name
+    CODE:
+        require_runtime(aTHX);
+        require_outside_callback(aTHX);
+        if (!NativeWindow::Active())
+            croak("RGBA images require the native window backend");
+        RETVAL = NativeWindow::RemoveImage(text_string(aTHX_ name));
+    OUTPUT:
+        RETVAL
+
 double
 elapsed_time()
     CODE:

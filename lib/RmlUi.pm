@@ -7,7 +7,7 @@ use Scalar::Util qw(blessed looks_like_number refaddr);
 use File::Basename qw(dirname);
 use File::Spec;
 
-our $VERSION = '0.04';
+our $VERSION = '0.05';
 XSLoader::load(__PACKAGE__, $VERSION);
 
 my $font_dir = File::Spec->catdir(dirname(File::Spec->rel2abs(__FILE__)), 'RmlUi', 'fonts');
@@ -188,6 +188,8 @@ sub _dispatch {
     for my $name (qw(
         RmlUi::create_context
         RmlUi::load_font_face
+        RmlUi::set_image_rgba
+        RmlUi::remove_image
         RmlUi::elapsed_time
         RmlUi::set_clipboard_text
         RmlUi::get_clipboard_text
@@ -811,6 +813,28 @@ listeners. Structural DOM changes, attribute changes, document/context
 lifecycle operations, recursive event dispatch, and listener addition
 are rejected during callbacks in this checkpoint. Perform these after
 the enclosing native call returns. Runtime shutdown suppresses callbacks.
+
+=head1 IN-MEMORY IMAGES
+
+The bundled SDL3/OpenGL backend supports named RGBA images without files.
+Call C<set_image_rgba($name, $width, $height, $bytes)> before using
+C<< <img src="?rmlui-image:example"/> >>, with C<example> as the name.
+Names contain 1 to 64 ASCII letters, digits, underscores or hyphens.
+Pixels are tightly packed, row-major, straight-alpha RGBA bytes. Dimensions
+must be positive, at most 8192 in either direction and at most 32 million
+pixels in total. The byte length must match width times height times four.
+Returns true on registration, false on invalid name, size or length.
+The renderer copies the data and converts it to premultiplied alpha.
+
+C<remove_image($name)> releases the pixels and loaded GPU texture and
+returns true if the name existed. Register images before adding their
+elements and remove them only after removing the elements that refer to
+them. Replacing a name releases the old GPU texture, which reloads lazily;
+if its dimensions change, rebuild the referencing image elements. Reuse
+a bounded set of names for frequently changing images: RmlUi retains
+texture-source metadata until shutdown. Do not call these functions from
+event or renderer callbacks. All image data and textures are released
+during native window shutdown. These functions require the native backend.
 
 =head1 LIMITATIONS
 
