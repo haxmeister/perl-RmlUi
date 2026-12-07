@@ -7,6 +7,9 @@
 #include <memory>
 #include <vector>
 #include <unordered_map>
+#include <map>
+#include <limits>
+#include <algorithm>
 
 // Private, memory-only decoder. No extra native library is required.
 #define STB_IMAGE_STATIC
@@ -48,13 +51,61 @@ bool ValidImageName(const Rml::String& name) {
     return true;
 }
 
+// Resource callbacks can run while another window is active, e.g. when
+// RmlUi releases shared font resources. Restore the caller's GL context
+// afterwards rather than leaving a different window current.
+class ScopedGL {
+    SDL_Window* previous_window = SDL_GL_GetCurrentWindow();
+    SDL_GLContext previous_gl = SDL_GL_GetCurrentContext();
+    bool switched = false;
+    bool ok = false;
+public:
+    ScopedGL(SDL_Window* window, SDL_GLContext gl) {
+        if (previous_window == window && previous_gl == gl) {
+            ok = true;
+        } else {
+            ok = SDL_GL_MakeCurrent(window, gl);
+            switched = ok;
+            if (!ok) SDL_LogError(SDL_LOG_CATEGORY_RENDER, "RmlUi GL activation: %s", SDL_GetError());
+        }
+    }
+    ~ScopedGL() {
+        if (switched && !SDL_GL_MakeCurrent(previous_window, previous_gl))
+            SDL_LogError(SDL_LOG_CATEGORY_RENDER, "RmlUi GL restoration: %s", SDL_GetError());
+    }
+    explicit operator bool() const { return ok; }
+};
+
 class WindowRenderer final : public RenderInterface_GL3 {
+    SDL_Window* owner_window;
+    SDL_GLContext owner_gl;
     struct Image {
         Rml::Vector2i size;
         std::vector<stbi_uc> pixels;
     };
     std::unordered_map<Rml::String, Image> images;
 public:
+    WindowRenderer(SDL_Window* window, SDL_GLContext gl) : owner_window(window), owner_gl(gl) {}
+
+    Rml::CompiledGeometryHandle CompileGeometry(Rml::Span<const Rml::Vertex> vertices,
+        Rml::Span<const int> indices) override {
+        ScopedGL guard(owner_window, owner_gl);
+        return guard ? RenderInterface_GL3::CompileGeometry(vertices, indices) : Rml::CompiledGeometryHandle{};
+    }
+    void ReleaseGeometry(Rml::CompiledGeometryHandle geometry) override {
+        ScopedGL guard(owner_window, owner_gl);
+        if (guard) RenderInterface_GL3::ReleaseGeometry(geometry);
+    }
+    Rml::TextureHandle GenerateTexture(Rml::Span<const Rml::byte> pixels,
+        Rml::Vector2i size) override {
+        ScopedGL guard(owner_window, owner_gl);
+        return guard ? RenderInterface_GL3::GenerateTexture(pixels, size) : Rml::TextureHandle{};
+    }
+    void ReleaseTexture(Rml::TextureHandle texture) override {
+        ScopedGL guard(owner_window, owner_gl);
+        if (guard) RenderInterface_GL3::ReleaseTexture(texture);
+    }
+
     bool SetImage(const Rml::String& name, int width, int height,
         const unsigned char* data, size_t length) {
         if (!ValidImageName(name) || !ValidImageSize(width, height) ||
@@ -129,72 +180,211 @@ public:
     }
 };
 
-// SDL video and the GL loader belong to the runtime, not a window.
+// SDL video, the GL loader and the SystemInterface belong to the runtime.
+// Each window owns its own GL context, renderer and RmlUi text input handler.
 struct RuntimeState {
     bool sdl_started = false;
     bool gl_loaded = false;
     std::unique_ptr<SystemInterface_SDL> system_interface;
 };
 
-// Keep the window's resources together. The single-window entry points
-// below are retained while the ownership and routing are separated.
 struct WindowState {
+    NativeWindow::WindowId id = 0;
     SDL_Window* window = nullptr;
     SDL_GLContext gl = nullptr;
-    bool running = false;
+    Rml::Context* context = nullptr; // borrowed; detached before RemoveContext
+    bool running = true;
     std::unique_ptr<WindowRenderer> renderer;
     std::unique_ptr<TextInputMethodEditor_SDL> ime;
 };
 
 RuntimeState runtime;
-WindowState primary;
+std::map<NativeWindow::WindowId, std::unique_ptr<WindowState>> windows;
+NativeWindow::WindowId next_id = 0;
+WindowState* selected = nullptr;
 
-// SDL owns one event queue. Resolve its target before invoking RmlUi.
-int DispatchEvent(WindowState& state, Rml::Context* context, SDL_Event& event) {
+bool MakeCurrent(WindowState& state) {
+    return (SDL_GL_GetCurrentWindow() == state.window && SDL_GL_GetCurrentContext() == state.gl)
+        || SDL_GL_MakeCurrent(state.window, state.gl);
+}
+
+void DestroyState(WindowState& state) {
+    // Never destroy GL objects while a different context is current.
+    if (state.renderer && !MakeCurrent(state)) {
+        SDL_LogError(SDL_LOG_CATEGORY_RENDER, "RmlUi GL destruction: %s", SDL_GetError());
+        // A lost context cannot safely run the GL renderer destructor.
+        // SDL destroys its GL objects with the context.
+        state.renderer.release();
+    } else {
+        state.renderer.reset();
+    }
+    state.ime.reset();
+    if (state.gl) SDL_GL_DestroyContext(state.gl);
+    if (state.window) SDL_DestroyWindow(state.window);
+}
+
+void DispatchEvent(SDL_Event& event) {
     if (event.type == SDL_EVENT_QUIT) {
-        state.running = false;
-        return -1;
+        for (auto& entry : windows) entry.second->running = false;
+        return;
     }
-    if (SDL_GetWindowFromEvent(&event) != state.window)
-        return 1;
-    if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
-        state.running = false;
-        return -1;
+    auto* window = SDL_GetWindowFromEvent(&event);
+    if (!window) return;
+    for (auto& entry : windows) {
+        auto& state = *entry.second;
+        if (state.window != window) continue;
+        if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+            state.running = false;
+        } else if (state.running && state.context && NativeWindow::Select(state.id)) {
+            if (event.type == SDL_EVENT_TEXT_EDITING)
+                state.ime->HandleEdit(event.edit);
+            else
+                RmlSDL::InputEventHandler(state.context, state.window, event);
+        }
+        return;
     }
-    if (event.type == SDL_EVENT_TEXT_EDITING)
-        state.ime->HandleEdit(event.edit);
-    else
-        RmlSDL::InputEventHandler(context, state.window, event);
-    return 1;
 }
 }
 
 namespace NativeWindow {
-bool Active() { return primary.window && primary.renderer; }
+bool Active() { return selected != nullptr; }
+bool Exists(WindowId id) { return windows.count(id) != 0; }
+size_t Count() { return windows.size(); }
+
+bool Select(WindowId id) {
+    const auto it = windows.find(id);
+    if (it == windows.end() || !MakeCurrent(*it->second)) return false;
+    selected = it->second.get();
+    if (runtime.system_interface) runtime.system_interface->SetWindow(selected->window);
+    return true;
+}
+bool SelectPrimary() { return !windows.empty() && Select(windows.begin()->first); }
+WindowId IdForContext(Rml::Context* context) {
+    if (context) for (const auto& entry : windows)
+        if (entry.second->context == context) return entry.first;
+    return 0;
+}
+bool SelectContext(Rml::Context* context, bool allow_switch) {
+    const auto id = IdForContext(context);
+    return id && (allow_switch || (selected && selected->id == id)) && Select(id);
+}
+Rml::Context* SelectedContext() { return selected ? selected->context : nullptr; }
+Rml::Context* CreateContext(const Rml::String& name, Rml::Vector2i fallback) {
+    if (!selected || selected->context) return nullptr;
+    auto size = Dimensions();
+    if (size.x <= 0 || size.y <= 0) size = fallback;
+    selected->context = Rml::CreateContext(name, size, selected->renderer.get(), selected->ime.get());
+    if (selected->context)
+        selected->context->SetDensityIndependentPixelRatio(DisplayScale());
+    return selected->context;
+}
+void DetachContext(Rml::Context* context) {
+    const auto id = IdForContext(context);
+    if (id) windows.at(id)->context = nullptr;
+}
+void RemoveAllContexts() {
+    for (auto& entry : windows) {
+        auto& state = *entry.second;
+        if (state.context) {
+            Select(state.id);
+            const auto name = state.context->GetName();
+            state.context = nullptr;
+            Rml::RemoveContext(name);
+        }
+    }
+}
+bool Running() { return selected && selected->running; }
+double NextUpdateDelay() {
+    double delay = std::numeric_limits<double>::infinity();
+    for (const auto& entry : windows) {
+        const auto& state = *entry.second;
+        if (state.running && state.context)
+            delay = std::min(delay, state.context->GetNextUpdateDelay());
+    }
+    return delay;
+}
 
 bool SetImage(const Rml::String& name, int width, int height,
     const unsigned char* data, size_t length) {
-    return Active() && primary.renderer->SetImage(name, width, height, data, length);
+    return Active() && selected->renderer->SetImage(name, width, height, data, length);
 }
-
 bool RemoveImage(const Rml::String& name) {
-    return Active() && primary.renderer->RemoveImage(name);
+    return Active() && selected->renderer->RemoveImage(name);
 }
-
+void DestroySelected() {
+    // The caller has removed this context and released its RenderManager.
+    if (!selected) return;
+    const auto id = selected->id;
+    auto state = std::move(windows.at(id));
+    windows.erase(id);
+    selected = nullptr;
+    if (runtime.system_interface) runtime.system_interface->SetWindow(nullptr);
+    DestroyState(*state);
+    if (SelectPrimary()) InstallInterfaces();
+}
 void Close() {
-    // RmlUi must have released all geometry and textures first.
-    primary.renderer.reset();
-    primary.ime.reset();
+    // RmlUi has already destroyed its contexts and render managers.
+    selected = nullptr;
+    if (runtime.system_interface) runtime.system_interface->SetWindow(nullptr);
+    for (auto& entry : windows) DestroyState(*entry.second);
+    windows.clear();
     runtime.system_interface.reset();
     if (runtime.gl_loaded) RmlGL3::Shutdown();
     runtime.gl_loaded = false;
-    if (primary.gl) SDL_GL_DestroyContext(primary.gl);
-    primary.gl = nullptr;
-    if (primary.window) SDL_DestroyWindow(primary.window);
-    primary.window = nullptr;
     if (runtime.sdl_started) SDL_QuitSubSystem(SDL_INIT_VIDEO);
     runtime.sdl_started = false;
-    primary.running = false;
+}
+
+WindowId Add(const char* title, int width, int height, bool resizable, bool borderless, bool hidden,
+    bool positioned, int x, int y, Rml::String& error) {
+    auto state = std::make_unique<WindowState>();
+    const WindowId previous = selected ? selected->id : 0;
+    auto fail = [&](const char* what) -> WindowId {
+        error = Rml::String(what) + ": " + SDL_GetError();
+        DestroyState(*state);
+        if (previous) Select(previous);
+        return 0;
+    };
+    const SDL_PropertiesID props = SDL_CreateProperties();
+    if (!props) return fail("SDL window properties creation failed");
+    const bool configured =
+        SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, title) &&
+        SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, width) &&
+        SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, height) &&
+        SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_OPENGL_BOOLEAN, true) &&
+        SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true) &&
+        SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, resizable) &&
+        SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_BORDERLESS_BOOLEAN, borderless) &&
+        SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIDDEN_BOOLEAN, hidden) &&
+        (!positioned ||
+            (SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, x) &&
+             SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, y)));
+    if (configured) state->window = SDL_CreateWindowWithProperties(props);
+    SDL_DestroyProperties(props);
+    if (!state->window) return fail("SDL window creation failed");
+    state->gl = SDL_GL_CreateContext(state->window);
+    if (!state->gl || !MakeCurrent(*state))
+        return fail("OpenGL context creation failed");
+    SDL_GL_SetSwapInterval(1);
+    if (!runtime.gl_loaded) {
+        if (!RmlGL3::Initialize(&error)) {
+            DestroyState(*state);
+            return 0;
+        }
+        runtime.gl_loaded = true;
+    }
+    state->renderer.reset(new WindowRenderer(state->window, state->gl));
+    if (!*state->renderer) return fail("OpenGL renderer initialization failed");
+    state->ime.reset(new TextInputMethodEditor_SDL);
+    state->id = ++next_id;
+    const auto id = state->id;
+    selected = state.get();
+    windows.emplace(id, std::move(state));
+    if (!runtime.system_interface)
+        runtime.system_interface.reset(new SystemInterface_SDL(selected->window));
+    else
+        runtime.system_interface->SetWindow(selected->window);
+    return id;
 }
 
 bool Open(const char* title, int width, int height, bool resizable, bool borderless, bool hidden,
@@ -211,7 +401,8 @@ bool Open(const char* title, int width, int height, bool resizable, bool borderl
     if (!SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE) ||
         !SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3) ||
         !SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3) ||
-        !SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1))
+        !SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1) ||
+        !SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 0))
         return fail("OpenGL attribute setup failed");
 #ifdef __APPLE__
     if (!SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG))
@@ -219,95 +410,66 @@ bool Open(const char* title, int width, int height, bool resizable, bool borderl
 #endif
     SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, "composition");
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
-    const SDL_PropertiesID props = SDL_CreateProperties();
-    if (!props) return fail("SDL window properties creation failed");
-    const bool configured =
-        SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, title) &&
-        SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, width) &&
-        SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, height) &&
-        SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_OPENGL_BOOLEAN, true) &&
-        SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true) &&
-        SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, resizable) &&
-        SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_BORDERLESS_BOOLEAN, borderless) &&
-        SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIDDEN_BOOLEAN, hidden) &&
-        (!positioned ||
-            (SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, x) &&
-             SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, y)));
-    if (configured) primary.window = SDL_CreateWindowWithProperties(props);
-    SDL_DestroyProperties(props);
-    if (!primary.window) return fail("SDL window creation failed");
-    primary.gl = SDL_GL_CreateContext(primary.window);
-    if (!primary.gl || !SDL_GL_MakeCurrent(primary.window, primary.gl))
-        return fail("OpenGL context creation failed");
-    SDL_GL_SetSwapInterval(1);
-    if (!RmlGL3::Initialize(&error)) {
-        Close();
-        return false;
-    }
-    runtime.gl_loaded = true;
-    primary.renderer.reset(new WindowRenderer);
-    if (!*primary.renderer) {
-        error = "OpenGL renderer initialization failed";
-        Close();
-        return false;
-    }
-    runtime.system_interface.reset(new SystemInterface_SDL(primary.window));
-    primary.ime.reset(new TextInputMethodEditor_SDL);
-    primary.running = true;
-    return true;
+    if (Add(title, width, height, resizable, borderless, hidden, positioned, x, y, error))
+        return true;
+    Close();
+    return false;
 }
 
 void InstallInterfaces() {
-    Rml::SetRenderInterface(primary.renderer.get());
+    Rml::SetRenderInterface(selected->renderer.get());
     Rml::SetSystemInterface(runtime.system_interface.get());
-    Rml::SetTextInputHandler(primary.ime.get());
+    Rml::SetTextInputHandler(selected->ime.get());
 }
 Rml::Vector2i Dimensions() {
     int w = 0, h = 0;
-    SDL_GetWindowSizeInPixels(primary.window, &w, &h);
+    SDL_GetWindowSizeInPixels(selected->window, &w, &h);
     return {w, h};
 }
 float DisplayScale() {
-    const float scale = SDL_GetWindowDisplayScale(primary.window);
+    const float scale = SDL_GetWindowDisplayScale(selected->window);
     return scale > 0 ? scale : 1.f;
 }
 
-bool Show() { return SDL_ShowWindow(primary.window); }
-bool Hide() { return SDL_HideWindow(primary.window); }
-bool Visible() { return !(SDL_GetWindowFlags(primary.window) & SDL_WINDOW_HIDDEN); }
-bool Borderless() { return (SDL_GetWindowFlags(primary.window) & SDL_WINDOW_BORDERLESS) != 0; }
-bool Position(int& x, int& y) { return SDL_GetWindowPosition(primary.window, &x, &y); }
-bool Size(int& width, int& height) { return SDL_GetWindowSize(primary.window, &width, &height); }
-bool SetPosition(int x, int y) { return SDL_SetWindowPosition(primary.window, x, y); }
-bool SetSize(int width, int height) { return SDL_SetWindowSize(primary.window, width, height); }
+bool Show() { return SDL_ShowWindow(selected->window); }
+bool Hide() { return SDL_HideWindow(selected->window); }
+bool Visible() { return !(SDL_GetWindowFlags(selected->window) & SDL_WINDOW_HIDDEN); }
+bool Borderless() { return (SDL_GetWindowFlags(selected->window) & SDL_WINDOW_BORDERLESS) != 0; }
+bool Position(int& x, int& y) { return SDL_GetWindowPosition(selected->window, &x, &y); }
+bool Size(int& width, int& height) { return SDL_GetWindowSize(selected->window, &width, &height); }
+bool SetPosition(int x, int y) { return SDL_SetWindowPosition(selected->window, x, y); }
+bool SetSize(int width, int height) { return SDL_SetWindowSize(selected->window, width, height); }
 const char* Platform() { return SDL_GetCurrentVideoDriver(); }
 unsigned long long X11Window() {
     return static_cast<unsigned long long>(SDL_GetNumberProperty(
-        SDL_GetWindowProperties(primary.window), SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0));
+        SDL_GetWindowProperties(selected->window), SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0));
 }
 int X11Screen() {
     return static_cast<int>(SDL_GetNumberProperty(
-        SDL_GetWindowProperties(primary.window), SDL_PROP_WINDOW_X11_SCREEN_NUMBER, -1));
+        SDL_GetWindowProperties(selected->window), SDL_PROP_WINDOW_X11_SCREEN_NUMBER, -1));
 }
 const char* Error() { return SDL_GetError(); }
 
 int Poll(Rml::Context* context, int wait_ms) {
-    if (!primary.running) return -1;
+    if (!SelectContext(context) || !selected->running) return -1;
+    const auto requested = selected->id;
     SDL_Event event;
     const bool received = wait_ms > 0 ? SDL_WaitEventTimeout(&event, wait_ms) : SDL_PollEvent(&event);
     if (!received) return 0;
-    return DispatchEvent(primary, context, event);
+    DispatchEvent(event);
+    if (!Select(requested)) return -1;
+    return selected->running ? 1 : -1;
 }
 
 bool Render(Rml::Context* context) {
-    if (!SDL_GL_MakeCurrent(primary.window, primary.gl)) return false;
+    if (!SelectContext(context)) return false;
     const auto size = Dimensions();
     if (size.x <= 0 || size.y <= 0) return true;
-    primary.renderer->SetViewport(size.x, size.y);
-    primary.renderer->Clear();
-    primary.renderer->BeginFrame();
+    selected->renderer->SetViewport(size.x, size.y);
+    selected->renderer->Clear();
+    selected->renderer->BeginFrame();
     const bool ok = context->Render();
-    primary.renderer->EndFrame();
-    return SDL_GL_SwapWindow(primary.window) && ok;
+    selected->renderer->EndFrame();
+    return SDL_GL_SwapWindow(selected->window) && ok;
 }
 }

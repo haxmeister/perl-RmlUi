@@ -13,6 +13,7 @@ XSLoader::load(__PACKAGE__, $VERSION);
 my $font_dir = File::Spec->catdir(dirname(File::Spec->rel2abs(__FILE__)), 'RmlUi', 'fonts');
 my %callbacks;
 my $window_token;
+my $fonts_loaded = 0;
 sub _window_token { $window_token }
 my $render_backend;
 my $system_backend;
@@ -187,6 +188,8 @@ sub _dispatch {
     no warnings 'redefine';
     for my $name (qw(
         RmlUi::create_context
+        RmlUi::_create_window_context
+        RmlUi::_close_selected_window
         RmlUi::load_font_face
         RmlUi::set_image_rgba
         RmlUi::remove_image
@@ -311,6 +314,7 @@ sub _dispatch {
         die "RmlUi cannot be entered from a host callback" if $_host_callback;
         my $error = $shutdown->();
         $window_token = undef;
+        $fonts_loaded = 0;
         %callbacks = ();
         $render_backend = undef;
         $system_backend = undef;
@@ -324,6 +328,57 @@ sub _dispatch {
 sub open_window {
     die "RmlUi cannot be entered from a host callback" if $_host_callback;
     die "RmlUi is already initialized" if is_initialized();
+    my ($options, $positioned) = _window_options(@_);
+    _initialize_window(_native_window_options($options, $positioned));
+    my $context;
+    my $ok = eval {
+        $context = create_context('main', $options->{width}, $options->{height})
+            or die "Native context creation failed";
+        _default_font($context) if $options->{default_font};
+        1;
+    };
+    unless ($ok) {
+        my $error = $@;
+        eval { RmlUi::shutdown() };
+        die $error;
+    }
+    $window_token = [];
+    return $context;
+}
+
+# Open a second or later native window on the existing runtime.
+sub create_window {
+    my ($name, @options) = @_;
+    die "RmlUi cannot be entered from a host callback" if $_host_callback;
+    die "create_window requires an open native runtime" unless defined $window_token && is_initialized();
+    die "Expected a unique context name" unless defined $name && !ref($name) && length($name);
+    my ($options, $positioned) = _window_options(@options);
+    my $context = _create_window_context($name, _native_window_options($options, $positioned));
+    my $ok = eval {
+        _default_font($context) if $options->{default_font};
+        1;
+    };
+    unless ($ok) {
+        my $error = $@;
+        eval { $context->window->close };
+        die $error;
+    }
+    return $context;
+}
+
+sub _default_font {
+    my ($context) = @_;
+    unless ($fonts_loaded) {
+        for my $style (qw(Regular Bold Italic BoldItalic)) {
+            my $path = File::Spec->catfile($font_dir, "LatoLatin-$style.ttf");
+            RmlUi::load_font_face($path) or die "Cannot load bundled font: $path";
+        }
+        $fonts_loaded = 1;
+    }
+    $context->_set_root_font("LatoLatin") or die "Cannot set default font";
+}
+
+sub _window_options {
     die "Expected named window options" if @_ % 2;
     my %options = (title => 'RmlUi', width => 800, height => 600,
         resizable => 1, default_font => 1, borderless => 0, hidden => 0,
@@ -344,30 +399,15 @@ sub open_window {
     if ($positioned) {
         _validate_window_pair('position', $options{x}, $options{y});
     }
-    _initialize_window($options{title}, $options{width}, $options{height},
-        $options{resizable} ? 1 : 0, $options{borderless} ? 1 : 0,
-        $options{hidden} ? 1 : 0, $positioned ? 1 : 0,
-        $positioned ? $options{x} : 0, $positioned ? $options{y} : 0);
-    my $context;
-    my $ok = eval {
-        $context = create_context('main', $options{width}, $options{height})
-            or die "Native context creation failed";
-        if ($options{default_font}) {
-            for my $style (qw(Regular Bold Italic BoldItalic)) {
-                my $path = File::Spec->catfile($font_dir, "LatoLatin-$style.ttf");
-                RmlUi::load_font_face($path) or die "Cannot load bundled font: $path";
-            }
-            $context->_set_root_font("LatoLatin") or die "Cannot set default font";
-        }
-        1;
-    };
-    unless ($ok) {
-        my $error = $@;
-        eval { RmlUi::shutdown() };
-        die $error;
-    }
-    $window_token = [];
-    return $context;
+    return (\%options, $positioned);
+}
+
+sub _native_window_options {
+    my ($options, $positioned) = @_;
+    return ($options->{title}, $options->{width}, $options->{height},
+        $options->{resizable} ? 1 : 0, $options->{borderless} ? 1 : 0,
+        $options->{hidden} ? 1 : 0, $positioned ? 1 : 0,
+        $positioned ? $options->{x} : 0, $positioned ? $options->{y} : 0);
 }
 
 # SDL accepts signed C int coordinates and positive C int dimensions.
@@ -384,6 +424,7 @@ sub _validate_window_pair {
 
 sub CLONE {
     $window_token = undef;
+    $fonts_loaded = 0;
     $render_backend = undef;
     $system_backend = undef;
     $_host_callback = 0;
@@ -414,13 +455,14 @@ sub window {
     die "Invalid RmlUi context" unless $self->is_valid;
     my $token = RmlUi::_window_token();
     return undef unless defined $token;
-    return bless { token => $token }, 'RmlUi::Window';
+    my $id = $self->_native_window_id;
+    return $id ? bless({ token => $token, id => $id }, 'RmlUi::Window') : undef;
 }
 
 package RmlUi::Window;
 
-# The token identifies the native runtime, not the context. Destroying
-# a Perl window wrapper never destroys the native window.
+# A runtime token and native ID identify the window, not its context.
+# Dropping a Perl wrapper never destroys the native window.
 sub CLONE_SKIP { 1 }
 
 sub is_valid {
@@ -428,12 +470,27 @@ sub is_valid {
     my $token = RmlUi::_window_token();
     return defined($token) && defined($self->{token}) &&
         Scalar::Util::refaddr($token) == Scalar::Util::refaddr($self->{token}) &&
-        RmlUi::is_initialized() ? 1 : 0;
+        RmlUi::_window_exists($self->{id}) ? 1 : 0;
 }
 
 sub _check {
     die "Invalid RmlUi window" unless $_[0]->is_valid;
     die "RmlUi cannot be entered from a host callback" if $RmlUi::_host_callback;
+    RmlUi::_select_window($_[0]->{id});
+    return;
+}
+
+sub close_requested { $_[0]->_check; return !RmlUi::_window_running() }
+
+sub close {
+    my ($self) = @_;
+    return unless $self->is_valid;
+    $self->_check;
+    if (RmlUi::_window_count() == 1) {
+        RmlUi::shutdown();
+    } else {
+        RmlUi::_close_selected_window();
+    }
     return;
 }
 

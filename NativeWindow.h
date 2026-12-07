@@ -2,11 +2,30 @@
 #include <RmlUi/Core/Types.h>
 #include <cstddef>
 
+namespace Rml { class Context; }
+
 namespace NativeWindow {
+using WindowId = unsigned long long;
 bool Open(const char* title, int width, int height, bool resizable, bool borderless, bool hidden,
+    bool positioned, int x, int y, Rml::String& error);
+// Add another window to an initialized native runtime.
+WindowId Add(const char* title, int width, int height, bool resizable, bool borderless, bool hidden,
     bool positioned, int x, int y, Rml::String& error);
 void Close();
 bool Active();
+bool Exists(WindowId id);
+size_t Count();
+bool Select(WindowId id);
+bool SelectPrimary();
+bool SelectContext(Rml::Context* context, bool allow_switch = true);
+WindowId IdForContext(Rml::Context* context);
+Rml::Context* SelectedContext();
+Rml::Context* CreateContext(const Rml::String& name, Rml::Vector2i fallback);
+void DetachContext(Rml::Context* context);
+void RemoveAllContexts();
+void DestroySelected();
+bool Running();
+double NextUpdateDelay();
 bool SetImage(const Rml::String& name, int width, int height, const unsigned char* data, size_t length);
 bool RemoveImage(const Rml::String& name);
 Rml::Vector2i Dimensions();
