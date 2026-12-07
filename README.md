@@ -18,7 +18,7 @@ Install from CPAN:
 cpanm RmlUi
 ```
 
-To build from a Git checkout, you need a C++17 compiler, Alien::RmlUi 0.02
+To build from a Git checkout, you need a C++17 compiler, Alien::RmlUi 0.04
 or newer, and Alien::SDL3::Native 0.01 or newer.
 
 ```sh
@@ -31,8 +31,9 @@ make install
 
 Native windows need an SDL3 video driver and OpenGL 3.3 support. The
 headless API does not need a display. Linux desktop rendering has been
-tested; Windows CI covers compilation and headless tests, not a real
-desktop. macOS graphical operation has not been verified.
+tested under Linux and FreeBSD. Windows CI covers compilation and
+headless tests, not a real desktop. macOS graphical operation has not
+been verified.
 
 ## Your first application
 
@@ -140,14 +141,16 @@ $app->run;
 | set_size($w, $h) | Request a new window size |
 | native_handle | Return driver name and X11 ID when available |
 | is_valid | Check that the native window still exists |
+| close_requested | Check whether SDL asked this window to close |
+| close | Close this window and its context |
 
 Window sizes use SDL logical units; the context dimensions may use more
 pixels on high-DPI displays. The operating system or window manager can
 adjust or reject positioning and sizing requests. Window objects become
-invalid when their window closes or the runtime shuts down. Do not destroy an SDL-owned window
-through another library.
+invalid when their window closes or the runtime shuts down. Do not
+destroy an SDL-owned window through another library.
 
-### Multiple native windows
+### Multiple native windows (new in 0.06)
 
 Open the first window as usual, then use `create_window($name, %options)`
 for each extra window. The name must be unique among live contexts.
@@ -178,8 +181,8 @@ Use defer() to close a window from an event callback. Closing only
 a context leaves its native window alive; the old create_context()
 method can replace the context of the first live window. Global
 RGBA image functions target that first window. RmlUi::Application
-is still a single-window wrapper; use the lower-level API for multiple
-windows.
+is still a single-window wrapper. Do not mix its run or close methods
+with a multi-window application. Use the lower-level API instead.
 
 Run `perl -Mblib examples/multi-window.pl` to try the example.
 
@@ -200,8 +203,10 @@ a borrowed X11 connection fd. Watch for read readiness but never read,
 write or close it yourself. It is a wakeup hint, not a complete SDL
 event source. SDL can also have queued events or other input when the
 fd is not readable. Always pump before waiting and keep a fallback
-timer. Remove the watch before shutdown and register a new one after
-reinitializing. Other backends return undef and can use a timer alone.
+timer. The example uses a 50 ms fallback but only renders when events
+arrive or an update is due. Remove the watch before shutdown and
+register a new one after reinitializing. Other backends return undef
+and can use a timer alone.
 
 See `examples/linux-event.pl` for an optional Linux::Event integration.
 Linux::Event is not a dependency of RmlUi.
@@ -231,9 +236,10 @@ RmlUi::set_image_rgba('sample', 16, 16, $pixels)
 
 Reuse image names when updating dynamic content. Remove the referencing
 elements before calling RmlUi::remove_image('sample'). See perldoc RmlUi
-for limits and lifetime rules.
+for limits and lifetime rules. These global image functions apply to
+the first live native window, not to every window.
 
-### SVG images
+### SVG images (new in 0.06)
 
 RmlUi uses LunaSVG to draw SVG images. No separate Perl SVG library is
 needed. Alien::RmlUi 0.04 or newer is required.
@@ -268,11 +274,16 @@ After building, try:
 ```sh
 perl -Mblib examples/application.pl
 perl -Mblib examples/window.pl
+perl -Mblib examples/svg.pl
+perl -Mblib examples/multi-window.pl
+# Optional: requires Linux::Event on Linux.
+perl -Mblib examples/linux-event.pl
 RMLUI_TEST_WINDOW=1 make test
 ```
 
 The bundled backend supports independent native windows on one main thread.
 Headless and custom rendering backends remain available through initialize().
+See SECURITY.md for safe use and reporting security problems.
 The binding and bundled backend code use the MIT license (see LICENSE and
 LICENSE.RmlUi-backends); see third_party/README.md for the image decoder.
 

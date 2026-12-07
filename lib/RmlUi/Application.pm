@@ -3,7 +3,7 @@ package RmlUi::Application;
 use strict;
 use warnings;
 
-our $VERSION = '0.05';
+our $VERSION = '0.06';
 use Carp qw(croak);
 
 sub new {
@@ -147,7 +147,9 @@ RmlUi::Application - Convenient native desktop application lifecycle
 A thin wrapper around RmlUi's bundled SDL3/OpenGL backend. It owns a
 single native window and context, loads the bundled fonts by default,
 and handles event processing, updates, rendering and shutdown.
-Use on the main application thread.
+Use on the main application thread. For multiple windows, use
+C<RmlUi::open_window>, C<RmlUi::create_window> and your own event loop.
+Do not mix this wrapper with a multi-window runtime.
 
 =head1 METHODS
 

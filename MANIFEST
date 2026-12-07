@@ -6,6 +6,7 @@ Makefile.PL
 NativeWindow.cpp
 NativeWindow.h
 README.md
+SECURITY.md
 RmlUi.xs
 RmlUi_Include_GL3.h
 RmlUi_Platform_SDL.cpp

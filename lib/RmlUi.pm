@@ -7,7 +7,7 @@ use Scalar::Util qw(blessed looks_like_number refaddr);
 use File::Basename qw(dirname);
 use File::Spec;
 
-our $VERSION = '0.05';
+our $VERSION = '0.06';
 XSLoader::load(__PACKAGE__, $VERSION);
 
 my $font_dir = File::Spec->catdir(dirname(File::Spec->rel2abs(__FILE__)), 'RmlUi', 'fonts');
@@ -666,7 +666,8 @@ windows. Use C<defer> to close a window from an event callback.
 C<$context-E<gt>close> still closes only the context, leaving the
 window alive. C<create_context> can replace the context of the first
 live window. Global RGBA image functions target the first live window.
-C<RmlUi::Application> remains a single-window wrapper.
+C<RmlUi::Application> remains a single-window wrapper. Do not mix its
+run or close methods with a multi-window application.
 
 
 =head2 Using an external event loop
@@ -750,14 +751,15 @@ native backend. A valid headless context returns undef.
 You can also use C<< $app->window >> with RmlUi::Application.
 
 The object is a reference to the existing native window. It does not
-create or own another window. It remains valid until the runtime shuts
-down, even if the context is closed. C<is_valid> checks its lifetime.
-An old window object cannot control a new runtime.
+create or own another window. It stays valid when its context is closed,
+but becomes invalid when the native window closes or the runtime shuts
+down. C<is_valid> checks its lifetime. An old window object cannot
+control a new window or runtime.
 
 Call window methods on the main application thread, outside native
 callbacks. Use C<defer> if an event listener needs to change the window.
 Failed native operations and operations on invalid objects throw
-exceptions. Each window remains valid until it closes or the runtime shuts down.
+exceptions. C<close> is safe to call again on an already closed window.
 
 =head1 DESCRIPTION
 
@@ -781,17 +783,19 @@ available inside event listeners, not renderer or system callbacks.
 
 C<open_window(title =E<gt> 'Example', width =E<gt> 800, height =E<gt> 600)>
 initializes the bundled backend and returns its context. It must be called
-on the main application thread before any other initialization. Only one
-window and context are supported by the bundled backend. By default, the
+on the main application thread before any other initialization. Use
+C<create_window> to open more windows in the same runtime. By default, the
 bundled LatoLatin regular, bold, italic and bold-italic faces are loaded
 and the context root supplies LatoLatin as its inherited font family.
 Documents can override the font-family in RCSS, and additional fonts
 can be loaded normally. Pass C<default_font =E<gt> 0> to skip the bundled
 fonts. The headless and application-supplied backends are unchanged.
 The fonts are distributed under the SIL Open Font License 1.1.
-Call the context's
-C<process_events> until it returns false, then C<shutdown>. The context's
-C<render> presents the frame automatically. The bundled backend loads PNG, JPEG, BMP, TGA and GIF (first frame)
+For a single window, call the context's C<process_events> until it
+returns false, then C<shutdown>. For multiple windows, use the shared
+pump and check each window for a close request. The context's C<render>
+presents the frame automatically. The bundled backend loads PNG, JPEG,
+BMP, TGA and GIF (first frame)
 textures from RmlUi's file interface. Include a C<head> element in RML
 documents using relative asset paths: RmlUi 6.3 records the document
 source URL when parsing the head. Use trusted application assets.
@@ -808,6 +812,9 @@ the calling interpreter owns the initialized runtime.
 
 C<create_context($name, $width, $height)> returns a context or undef
 if creation fails. Dimensions must be positive; names must not be empty.
+With the native backend, this method creates a context for the first
+live window only if it does not already have one. Use C<create_window>
+for extra native windows.
 
 C<load_font_face($path, $fallback = 0, $face_index = 0)> loads a font
 file through RmlUi's file interface. Returns true on success. Load
@@ -930,7 +937,7 @@ undef). The snapshot may outlive the event. During its callback only, call
 C<is_interruptible>, C<stop_propagation> or C<stop_immediate_propagation>
 on the event object. C<is_active> reports whether these methods are
 currently available; calling them on an expired snapshot throws. Synthetic event parameters
-are strings in this checkpoint. C<dispatch_event> returns the native
+are strings. C<dispatch_event> returns the native
 propagation result.
 
 Callback exceptions are rethrown after the outermost native operation
@@ -941,12 +948,14 @@ may already have completed and is not rolled back.
 Callbacks may read DOM state, change CSS properties, and remove
 listeners. Structural DOM changes, attribute changes, document/context
 lifecycle operations, recursive event dispatch, and listener addition
-are rejected during callbacks in this checkpoint. Perform these after
+are rejected during callbacks. Access to a different native window
+from an active event callback is also rejected. Perform these after
 the enclosing native call returns. Runtime shutdown suppresses callbacks.
 
 =head1 IN-MEMORY IMAGES
 
 The bundled SDL3/OpenGL backend supports named RGBA images without files.
+The following global functions target the first live native window.
 Call C<set_image_rgba($name, $width, $height, $bytes)> before using
 C<< <img src="?rmlui-image:example"/> >>, with C<example> as the name.
 Names contain 1 to 64 ASCII letters, digits, underscores or hyphens.
@@ -997,6 +1006,12 @@ runtime is unsupported. The default headless renderer does not draw to a
 screen. The SDL3/OpenGL backend and application-supplied renderers support
 real rendering. Explicit shutdown is recommended; an END block
 also shuts down the runtime when its owning interpreter exits.
+
+Native graphical tests run on Linux and FreeBSD. Windows CI builds the
+binding and runs headless tests. macOS graphics have not been verified.
+The IME tests use synthetic SDL events; they do not test every operating
+system's input method. X11 readiness is optional and does not replace
+regular SDL event pumping. See F<SECURITY.md> for asset safety.
 
 =head1 LICENSE
 
