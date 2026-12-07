@@ -191,8 +191,20 @@ returned context as needed. process_events() returns false when the
 window requests closure. Call RmlUi::shutdown() when finished. The native
 SDL event pump must run on the main application thread.
 
-There is currently no general pollable SDL event source exposed by this
-backend. See the POD for details about timed event processing.
+For an external event loop, use RmlUi::pump_events() to process events
+for every native window without waiting, and RmlUi::next_update_delay()
+to find the earliest requested timed update.
+
+On Linux and FreeBSD with SDL's X11 backend, RmlUi::event_fd() can return
+a borrowed X11 connection fd. Watch for read readiness but never read,
+write or close it yourself. It is a wakeup hint, not a complete SDL
+event source. SDL can also have queued events or other input when the
+fd is not readable. Always pump before waiting and keep a fallback
+timer. Remove the watch before shutdown and register a new one after
+reinitializing. Other backends return undef and can use a timer alone.
+
+See `examples/linux-event.pl` for an optional Linux::Event integration.
+Linux::Event is not a dependency of RmlUi.
 
 ## Fonts and images
 

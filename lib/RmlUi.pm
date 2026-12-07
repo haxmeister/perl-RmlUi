@@ -193,6 +193,7 @@ sub _dispatch {
         RmlUi::load_font_face
         RmlUi::set_image_rgba
         RmlUi::remove_image
+        RmlUi::pump_events
         RmlUi::elapsed_time
         RmlUi::set_clipboard_text
         RmlUi::get_clipboard_text
@@ -666,6 +667,41 @@ C<$context-E<gt>close> still closes only the context, leaving the
 window alive. C<create_context> can replace the context of the first
 live window. Global RGBA image functions target the first live window.
 C<RmlUi::Application> remains a single-window wrapper.
+
+
+=head2 Using an external event loop
+
+C<RmlUi::pump_events($max_events = 256)> handles pending SDL events for
+all native windows, without waiting. It returns the number of events
+consumed. The budget must be an integer from 1 to 4096. If the budget
+is reached, schedule another pump soon so other work can also run.
+This call is independent of any one window's close request. Check
+each window's C<close_requested> method separately.
+
+C<RmlUi::next_update_delay()> returns the smallest requested update
+delay, in seconds, across all native contexts that are still running.
+Zero means update now; infinity means no timed update was requested.
+This is a relative delay, not a timestamp. Recalculate it after updates
+and keep track of elapsed time when waiting in another event loop.
+
+C<RmlUi::event_fd()> returns a borrowed X11 connection file descriptor
+on supported Linux and FreeBSD X11 backends, or undef when unavailable.
+Watch it for ordinary, level-triggered read readiness and call
+C<pump_events> when it is ready. Do not read, write, or close this
+descriptor. SDL owns it. Remove the watch before closing the last
+window or shutting down, and register a fresh descriptor after opening
+a new runtime.
+
+The descriptor is only a wakeup hint. SDL can have queued events even
+when the X11 socket is not readable. SDL also handles other sources
+which are not covered by the X11 connection. Pump once before waiting
+and use a short fallback timer on all backends. Do not use this fd as
+the only source of events. On backends without an fd, use a timer to
+pump events. All SDL and RmlUi operations still run on the main thread.
+
+The external loop can wait for other I/O at the same time. RmlUi does
+not depend on Linux::Event or any other Perl event loop.
+See F<examples/linux-event.pl> for an optional Linux::Event example.
 
 =head2 Showing and hiding a window
 

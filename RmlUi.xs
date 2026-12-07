@@ -1211,6 +1211,48 @@ remove_image(name)
     OUTPUT:
         RETVAL
 
+UV
+pump_events(max_events = 256)
+    double max_events
+    CODE:
+        require_runtime(aTHX);
+        require_outside_callback(aTHX);
+        if (!NativeWindow::Active())
+            croak("pump_events requires a native window");
+        if (!std::isfinite(max_events) || max_events < 1 || max_events > 4096 ||
+            std::floor(max_events) != max_events)
+            croak("Event budget must be an integer from 1 to 4096");
+        RETVAL = 0;
+        while (RETVAL < static_cast<UV>(max_events) && !pending_error && NativeWindow::PumpOne())
+            ++RETVAL;
+    OUTPUT:
+        RETVAL
+
+double
+next_update_delay()
+    CODE:
+        require_runtime(aTHX);
+        require_outside_callback(aTHX);
+        if (!NativeWindow::Active())
+            croak("next_update_delay requires a native window");
+        RETVAL = NativeWindow::NextUpdateDelay();
+    OUTPUT:
+        RETVAL
+
+SV *
+event_fd()
+    CODE:
+        require_runtime(aTHX);
+        require_outside_callback(aTHX);
+        if (!NativeWindow::Active())
+            croak("event_fd requires a native window");
+        {
+            const int fd = NativeWindow::EventFd();
+            RETVAL = fd >= 0 ? newSViv(fd) : newSV(0);
+        }
+    OUTPUT:
+        RETVAL
+
 double
 elapsed_time()
     CODE:

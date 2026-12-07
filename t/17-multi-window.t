@@ -6,8 +6,13 @@ use File::Spec;
 use RmlUi;
 
 ok(!eval { RmlUi::create_window('second'); 1 }, 'requires native runtime');
+ok(!eval { RmlUi::pump_events(); 1 }, 'pump requires runtime');
 RmlUi::initialize();
 ok(!eval { RmlUi::create_window('second'); 1 }, 'reject headless runtime');
+for my $fn (qw(pump_events event_fd next_update_delay)) {
+    my $code = RmlUi->can($fn);
+    ok(!eval { $code->(); 1 }, "$fn rejects headless runtime");
+}
 RmlUi::shutdown();
 
 subtest 'independent native windows' => sub {
@@ -44,6 +49,18 @@ RML
     is($a->name, 'main', 'first context name');
     is($b->name, 'second', 'second context name');
     ok(!eval { RmlUi::create_window('second'); 1 }, 'reject duplicate context');
+    for my $bad (0, -1, 1.5, 4097) {
+        ok(!eval { RmlUi::pump_events($bad); 1 }, 'invalid pump budget rejected');
+    }
+    my $fd = RmlUi::event_fd();
+    if (($^O eq 'linux' || $^O eq 'freebsd') && $wa->native_handle->{platform} eq 'x11') {
+        ok(defined $fd && $fd >= 0, 'borrowed X11 fd exposed');
+        if (defined $fd) {
+            ok(open(my $dup, '<&', $fd), 'borrowed fd can be duplicated');
+            close $dup if $dup;
+            is(RmlUi::event_fd(), $fd, 'duplicating does not close SDL fd');
+        }
+    }
     my ($na, $nb) = ($wa->native_handle, $wb->native_handle);
     if ($na->{platform} eq 'x11') {
         isnt($na->{window}, $nb->{window}, 'distinct native X11 window IDs');
@@ -71,6 +88,8 @@ RML
                 "$label $id draws expected RGB (@actual)");
         }
     }
+    my ($ad, $bd) = ($a->next_update_delay, $b->next_update_delay);
+    is(RmlUi::next_update_delay(), $ad < $bd ? $ad : $bd, 'runtime exposes earliest update delay');
     check_pixels($a, $da, 'first');
     check_pixels($b, $db, 'second');
     my ($ka, $kb) = map { $_->get_element_by_id('key') } ($da, $db);
@@ -79,11 +98,11 @@ RML
     $kb->add_event_listener(keydown => sub { push @keys_b, $_[0]{parameters}{key_identifier} });
     ok($ka->focus && $kb->focus, 'independent RmlUi focus targets');
     ok($b->_test_push_event('keydown'), 'queue second window key event');
-    ok($a->process_events(0), 'pump key event from first window');
+    ok(RmlUi::pump_events() > 0, 'runtime pump routes second-window key event');
     is_deeply(\@keys_a, [], 'first window receives no second-window key');
     is(scalar @keys_b, 1, 'second window receives key');
     ok($a->_test_push_event('keydown'), 'queue first window key event');
-    ok($b->process_events(0), 'pump key event from second window');
+    ok(RmlUi::pump_events() > 0, 'runtime pump routes first-window key event');
     is(scalar @keys_a, 1, 'first window receives key');
     is(scalar @keys_b, 1, 'second window receives no first-window key');
     $wb->hide;
@@ -116,6 +135,7 @@ RML
     ok(!$wa->is_valid && !$a->is_valid && !$da->is_valid, 'deferred close expires first handles');
     ok($wb->is_valid && $b->is_valid && $db->is_valid, 'second window survives');
     ok($b->update && $b->render, 'second renders after shared resource release');
+    is(RmlUi::event_fd(), $fd, 'event fd survives first window closure');
     check_pixels($b, $db, 'surviving');
 
     for (1 .. 3) {
@@ -140,7 +160,7 @@ RML
     ok(!$wa->is_valid && !$wb->is_valid, 'old window handles stay stale');
     ok($next->is_valid && $extra->is_valid, 'runtime restarted');
     ok($extra->_test_push_event('quit'), 'queue application quit');
-    ok(!$next->process_events(0), 'quit stops event pump');
+    ok(RmlUi::pump_events() > 0, 'runtime pump consumes quit');
     ok($next->window->close_requested && $extra->window->close_requested, 'quit reaches all windows');
     RmlUi::shutdown();
     ok(!$next->is_valid && !$extra->is_valid, 'shutdown with two live windows');

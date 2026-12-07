@@ -10,6 +10,10 @@
 #include <map>
 #include <limits>
 #include <algorithm>
+#include <cstring>
+
+// Match Xlib's opaque Display type without requiring X11 headers.
+struct _XDisplay;
 
 // Private, memory-only decoder. No extra native library is required.
 #define STB_IMAGE_STATIC
@@ -449,6 +453,42 @@ int X11Screen() {
         SDL_GetWindowProperties(selected->window), SDL_PROP_WINDOW_X11_SCREEN_NUMBER, -1));
 }
 const char* Error() { return SDL_GetError(); }
+
+int EventFd() {
+#if defined(__linux__) || defined(__FreeBSD__)
+    // SDL owns the X11 connection. Use only a public window property and
+    // Xlib's public function; do not consume X events or close its fd.
+    const char* platform = SDL_GetCurrentVideoDriver();
+    if (!selected || !platform || std::strcmp(platform, "x11") != 0) return -1;
+    auto* display = static_cast<_XDisplay*>(SDL_GetPointerProperty(
+        SDL_GetWindowProperties(selected->window), SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr));
+    if (!display) return -1;
+    for (const auto& entry : windows) {
+        if (SDL_GetPointerProperty(SDL_GetWindowProperties(entry.second->window),
+                SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr) != display)
+            return -1; // Do not claim one fd covers multiple displays.
+    }
+    auto* xlib = SDL_LoadObject("libX11.so.6");
+    if (!xlib) return -1;
+    using ConnectionNumber = int (*)(_XDisplay*);
+    auto connection_number = reinterpret_cast<ConnectionNumber>(SDL_LoadFunction(xlib, "XConnectionNumber"));
+    const int fd = connection_number ? connection_number(display) : -1;
+    SDL_UnloadObject(xlib);
+    return fd;
+#else
+    return -1;
+#endif
+}
+
+bool PumpOne() {
+    if (!selected) return false;
+    const auto previous = selected->id;
+    SDL_Event event;
+    if (!SDL_PollEvent(&event)) return false;
+    DispatchEvent(event);
+    Select(previous);
+    return true;
+}
 
 int Poll(Rml::Context* context, int wait_ms) {
     if (!SelectContext(context) || !selected->running) return -1;

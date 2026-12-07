@@ -26,6 +26,8 @@ void RemoveAllContexts();
 void DestroySelected();
 bool Running();
 double NextUpdateDelay();
+int EventFd(); // Borrowed X11 connection fd, or -1.
+bool PumpOne(); // Nonblocking; independent of any one context.
 bool SetImage(const Rml::String& name, int width, int height, const unsigned char* data, size_t length);
 bool RemoveImage(const Rml::String& name);
 Rml::Vector2i Dimensions();

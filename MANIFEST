@@ -16,6 +16,7 @@ examples/application.pl
 examples/window.pl
 examples/svg.pl
 examples/multi-window.pl
+examples/linux-event.pl
 lib/RmlUi.pm
 lib/RmlUi/Application.pm
 lib/RmlUi/Input.pm
