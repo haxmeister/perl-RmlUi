@@ -1347,6 +1347,36 @@ render(self)
     OUTPUT:
         RETVAL
 
+SV *
+_test_render_pixel(self, x, y)
+    SV* self
+    int x
+    int y
+    CODE:
+        require_outside_callback(aTHX);
+        {
+            auto* context = checked_context(aTHX_ self);
+            unsigned char rgba[4] = {};
+            if (!NativeWindow::Active() || !NativeWindow::Render(context, x, y, rgba))
+                croak("Cannot sample native window backbuffer");
+            RETVAL = newSVpvn(reinterpret_cast<const char*>(rgba), 4);
+        }
+    OUTPUT:
+        RETVAL
+
+bool
+_test_push_event(self, type)
+    SV* self
+    SV* type
+    CODE:
+        require_outside_callback(aTHX);
+        {
+            auto* context = checked_context(aTHX_ self);
+            RETVAL = NativeWindow::Active() && NativeWindow::PushTestEvent(context, text_string(aTHX_ type));
+        }
+    OUTPUT:
+        RETVAL
+
 bool
 _set_root_font(self, family)
     SV* self

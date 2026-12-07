@@ -27,9 +27,10 @@ svg, .icon { display: block; width: 32px; height: 32px; }
 .icon { decorator: svg(icon.svg crop-to-content); }
 </style></head><body>
 <div id="text">Shared font resources</div>
-<svg src="icon.svg"/>
-<svg width="32" height="32"><rect width="32" height="32" fill="blue"/></svg>
-<div class="icon"/>
+<svg id="file" src="icon.svg"/>
+<svg id="inline" width="32" height="32"><rect width="32" height="32" fill="blue"/></svg>
+<div id="decorator" class="icon"/>
+<button id="key">Key target</button>
 </body></rml>
 RML
     close $fh or die $!;
@@ -58,6 +59,33 @@ RML
         ok($a->update && $a->render, 'first renderer');
         ok($b->update && $b->render, 'second renderer');
     }
+    sub check_pixels {
+        my ($ctx, $doc, $label) = @_;
+        for my $spec (['file', 255, 0, 0], ['inline', 0, 0, 255], ['decorator', 255, 0, 0]) {
+            my ($id, @rgb) = @$spec;
+            my ($x, $y, $w, $h) = $doc->get_element_by_id($id)->bounding_box;
+            ok($w > 0 && $h > 0, "$label $id has layout");
+            my $pixel = $ctx->_test_render_pixel(int($x + $w / 2), int($y + $h / 2));
+            my @actual = unpack('C3', $pixel);
+            ok(!grep(abs($actual[$_] - $rgb[$_]) > 5, 0 .. 2),
+                "$label $id draws expected RGB (@actual)");
+        }
+    }
+    check_pixels($a, $da, 'first');
+    check_pixels($b, $db, 'second');
+    my ($ka, $kb) = map { $_->get_element_by_id('key') } ($da, $db);
+    my (@keys_a, @keys_b);
+    $ka->add_event_listener(keydown => sub { push @keys_a, $_[0]{parameters}{key_identifier} });
+    $kb->add_event_listener(keydown => sub { push @keys_b, $_[0]{parameters}{key_identifier} });
+    ok($ka->focus && $kb->focus, 'independent RmlUi focus targets');
+    ok($b->_test_push_event('keydown'), 'queue second window key event');
+    ok($a->process_events(0), 'pump key event from first window');
+    is_deeply(\@keys_a, [], 'first window receives no second-window key');
+    is(scalar @keys_b, 1, 'second window receives key');
+    ok($a->_test_push_event('keydown'), 'queue first window key event');
+    ok($b->process_events(0), 'pump key event from second window');
+    is(scalar @keys_a, 1, 'first window receives key');
+    is(scalar @keys_b, 1, 'second window receives no first-window key');
     $wb->hide;
     ok(!$wb->is_visible && $wa->is_visible, 'independent visibility');
     $wb->show;
@@ -88,6 +116,7 @@ RML
     ok(!$wa->is_valid && !$a->is_valid && !$da->is_valid, 'deferred close expires first handles');
     ok($wb->is_valid && $b->is_valid && $db->is_valid, 'second window survives');
     ok($b->update && $b->render, 'second renders after shared resource release');
+    check_pixels($b, $db, 'surviving');
 
     for (1 .. 3) {
         my $c = RmlUi::create_window('temporary', width => 180, height => 120, hidden => 1);
@@ -99,6 +128,9 @@ RML
         ok(!$wc->is_valid && !$c->is_valid, 'temporary handles expire');
         ok($b->update && $b->render, 'surviving renderer still works');
     }
+    ok($b->_test_push_event('close'), 'queue close request');
+    ok(!$b->process_events(0), 'pump reports close request');
+    ok($wb->close_requested && $wb->is_valid, 'request does not destroy window');
     $wb->close;
     ok(!RmlUi::is_initialized(), 'last window shuts down runtime');
     ok(!$wb->is_valid && !$b->is_valid, 'last window handles expire');
@@ -107,6 +139,9 @@ RML
     my $extra = RmlUi::create_window('second', width => 200, height => 140);
     ok(!$wa->is_valid && !$wb->is_valid, 'old window handles stay stale');
     ok($next->is_valid && $extra->is_valid, 'runtime restarted');
+    ok($extra->_test_push_event('quit'), 'queue application quit');
+    ok(!$next->process_events(0), 'quit stops event pump');
+    ok($next->window->close_requested && $extra->window->close_requested, 'quit reaches all windows');
     RmlUi::shutdown();
     ok(!$next->is_valid && !$extra->is_valid, 'shutdown with two live windows');
     done_testing;

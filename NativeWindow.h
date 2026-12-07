@@ -45,5 +45,7 @@ const char* Error();
 void InstallInterfaces();
 // Returns -1 on quit, 0 when queue empty or timeout elapsed, 1 after consuming an event.
 int Poll(Rml::Context* context, int wait_ms = 0);
-bool Render(Rml::Context* context);
+bool Render(Rml::Context* context, int sample_x = 0, int sample_y = 0, unsigned char* sample = nullptr);
+// Private regression hooks; not part of the public window API.
+bool PushTestEvent(Rml::Context* context, const Rml::String& type);
 }

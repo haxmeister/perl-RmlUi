@@ -461,15 +461,39 @@ int Poll(Rml::Context* context, int wait_ms) {
     return selected->running ? 1 : -1;
 }
 
-bool Render(Rml::Context* context) {
+bool PushTestEvent(Rml::Context* context, const Rml::String& type) {
+    if (!SelectContext(context)) return false;
+    SDL_Event event{};
+    const auto window_id = SDL_GetWindowID(selected->window);
+    if (type == "keydown" || type == "keyup") {
+        event.type = type == "keydown" ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+        event.key.windowID = window_id;
+        event.key.key = SDLK_A;
+        event.key.scancode = SDL_SCANCODE_A;
+        event.key.down = type == "keydown";
+    } else if (type == "close") {
+        event.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+        event.window.windowID = window_id;
+    } else if (type == "quit") {
+        event.type = SDL_EVENT_QUIT;
+    } else {
+        return false;
+    }
+    return SDL_PushEvent(&event);
+}
+
+bool Render(Rml::Context* context, int sample_x, int sample_y, unsigned char* sample) {
     if (!SelectContext(context)) return false;
     const auto size = Dimensions();
-    if (size.x <= 0 || size.y <= 0) return true;
+    if (size.x <= 0 || size.y <= 0) return !sample;
+    if (sample && (sample_x < 0 || sample_y < 0 || sample_x >= size.x || sample_y >= size.y)) return false;
     selected->renderer->SetViewport(size.x, size.y);
     selected->renderer->Clear();
     selected->renderer->BeginFrame();
     const bool ok = context->Render();
     selected->renderer->EndFrame();
-    return SDL_GL_SwapWindow(selected->window) && ok;
+    // Read the backbuffer before swapping, not the compositor's front buffer.
+    const bool sampled = !sample || selected->renderer->ReadPixel(sample_x, size.y - 1 - sample_y, sample);
+    return SDL_GL_SwapWindow(selected->window) && ok && sampled;
 }
 }

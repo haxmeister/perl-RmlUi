@@ -220,6 +220,7 @@ sub _dispatch {
         RmlUi::Context::update
         RmlUi::Context::process_events
         RmlUi::Context::render
+        RmlUi::Context::_test_render_pixel
         RmlUi::Context::close
         RmlUi::Document::show
         RmlUi::Document::hide
