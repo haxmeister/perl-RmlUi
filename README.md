@@ -147,6 +147,42 @@ adjust or reject positioning and sizing requests. Window objects become
 invalid when the runtime shuts down. Do not destroy an SDL-owned window
 through another library.
 
+### Multiple native windows
+
+Open the first window as usual, then use `create_window($name, %options)`
+for each extra window. The name must be unique among live contexts.
+Both functions return a context.
+
+```perl
+my $first = RmlUi::open_window(title => 'Main', width => 400, height => 300);
+my $second = RmlUi::create_window('tools', title => 'Tools',
+    width => 240, height => 180);
+
+$first->process_events(0); # handles events for both windows
+$first->update;
+$first->render;
+$second->update;
+$second->render;
+
+$second->window->close;    # closes only this window
+RmlUi::shutdown();         # closes all remaining windows
+```
+
+Each window owns its own SDL window, OpenGL context, renderer and RmlUi
+context. Run all native window operations on the same main thread.
+Call process_events on one live context to pump the shared SDL queue.
+Check each window's close_requested method after pumping events.
+Closing the last window also shuts down the runtime.
+
+Use defer() to close a window from an event callback. Closing only
+a context leaves its native window alive; the old create_context()
+method can replace the context of the first live window. Global
+RGBA image functions target that first window. RmlUi::Application
+is still a single-window wrapper; use the lower-level API for multiple
+windows.
+
+Run `perl -Mblib examples/multi-window.pl` to try the example.
+
 ## Using your own event loop
 
 RmlUi does not require a specific Perl event loop. For native windows,
@@ -223,7 +259,7 @@ perl -Mblib examples/window.pl
 RMLUI_TEST_WINDOW=1 make test
 ```
 
-The bundled backend currently supports one native window and context.
+The bundled backend supports independent native windows on one main thread.
 Headless and custom rendering backends remain available through initialize().
 The binding and bundled backend code use the MIT license (see LICENSE and
 LICENSE.RmlUi-backends); see third_party/README.md for the image decoder.

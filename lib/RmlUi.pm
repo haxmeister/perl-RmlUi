@@ -631,6 +631,41 @@ Load the bundled LatoLatin fonts. Default: 1 (yes).
 
 =back
 
+=head2 Multiple native windows
+
+Use C<RmlUi::open_window> to open the first native window. Then use
+C<RmlUi::create_window($name, %options)> to open extra windows on the
+same main thread. The name must be unique among live contexts.
+The options match C<open_window>. Both functions return a context.
+
+    my $main = RmlUi::open_window(title => 'Main');
+    my $tools = RmlUi::create_window('tools', title => 'Tools',
+        width => 300, height => 200);
+
+    $main->process_events(0); # routes events to every window
+    $main->update;
+    $main->render;
+    $tools->update;
+    $tools->render;
+
+    $tools->window->close;
+    RmlUi::shutdown();
+
+Each window has its own renderer, OpenGL context and text input handler.
+SDL has one event queue. Pump it once using any live context, then
+update and render each live context as needed. A false return from
+C<process_events> means the calling window received a close request or
+SDL received a quit request. Check C<$window-E<gt>close_requested> on
+each window to find other close requests.
+
+C<$window-E<gt>close> destroys only that native window and its context.
+The last window shuts down the runtime. C<RmlUi::shutdown> closes all
+windows. Use C<defer> to close a window from an event callback.
+C<$context-E<gt>close> still closes only the context, leaving the
+window alive. C<create_context> can replace the context of the first
+live window. Global RGBA image functions target the first live window.
+C<RmlUi::Application> remains a single-window wrapper.
+
 =head2 Showing and hiding a window
 
     $window->show;

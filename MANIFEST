@@ -15,6 +15,7 @@ RmlUi_Renderer_GL3.h
 examples/application.pl
 examples/window.pl
 examples/svg.pl
+examples/multi-window.pl
 lib/RmlUi.pm
 lib/RmlUi/Application.pm
 lib/RmlUi/Input.pm
@@ -42,5 +43,6 @@ t/13-native-images.t
 t/14-application.t
 t/15-window-control.t
 t/16-svg.t
+t/17-multi-window.t
 third_party/README.md
 third_party/stb_image.h
