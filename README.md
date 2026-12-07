@@ -144,7 +144,7 @@ $app->run;
 Window sizes use SDL logical units; the context dimensions may use more
 pixels on high-DPI displays. The operating system or window manager can
 adjust or reject positioning and sizing requests. Window objects become
-invalid when the runtime shuts down. Do not destroy an SDL-owned window
+invalid when their window closes or the runtime shuts down. Do not destroy an SDL-owned window
 through another library.
 
 ### Multiple native windows

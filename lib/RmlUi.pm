@@ -720,7 +720,7 @@ An old window object cannot control a new runtime.
 Call window methods on the main application thread, outside native
 callbacks. Use C<defer> if an event listener needs to change the window.
 Failed native operations and operations on invalid objects throw
-exceptions. The bundled backend currently supports one native window.
+exceptions. Each window remains valid until it closes or the runtime shuts down.
 
 =head1 DESCRIPTION
 
@@ -796,7 +796,8 @@ C<update>, C<render>, C<close>. C<window> returns the native window object
 or undef for a headless context; see L</NATIVE WINDOW CONTROL>.
 
 C<process_events($max_wait_ms = 0)> processes up to 256 native window
-events. It returns false when the window requests closure. A positive
+events for all native windows. It returns false when the calling window requests
+closure or SDL receives a quit request. A positive
 integer timeout allows SDL to sleep until an event arrives or the timeout
 expires; RmlUi's next update deadline can shorten that wait. Only the
 first event may block. Zero preserves nonblocking polling. Call update
