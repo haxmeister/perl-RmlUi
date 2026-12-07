@@ -105,6 +105,37 @@ RML
     ok(RmlUi::pump_events() > 0, 'runtime pump routes first-window key event');
     is(scalar @keys_a, 1, 'first window receives key');
     is(scalar @keys_b, 1, 'second window receives no first-window key');
+    # Exercise actual SDL text events through the shared queue. Each
+    # native context must keep a separate preedit range and input target.
+    my $input_rml = '<rml><body><input id="input" type="text" value=""/></body></rml>';
+    my ($ida, $idb) = map { $_->load_document_from_string($input_rml) } ($a, $b);
+    $ida->show;
+    $idb->show;
+    $a->update;
+    $b->update;
+    my ($ia, $ib) = map { $_->get_element_by_id('input') } ($ida, $idb);
+    RmlUi::pump_events();
+    ok($ia->focus && $ib->focus, 'both contexts have text input targets');
+    ok($a->_test_push_event('edit'), 'queue first window composition');
+    RmlUi::pump_events();
+    is($ia->get_attribute('value'), 'pre', 'first preedit text');
+    is($ib->get_attribute('value'), '', 'second input unchanged');
+    ok($b->_test_push_event('edit'), 'queue second window composition');
+    RmlUi::pump_events();
+    is($ib->get_attribute('value'), 'pre', 'second preedit text');
+    is($ia->get_attribute('value'), 'pre', 'first composition unchanged');
+    ok($a->_test_push_event('edit-clear') && $a->_test_push_event('text'), 'queue first commit');
+    RmlUi::pump_events();
+    is($ia->get_attribute('value'), 'done', 'first commit replaces composition');
+    is($ib->get_attribute('value'), 'pre', 'second composition survives first commit');
+    ok($b->_test_push_event('edit-clear') && $b->_test_push_event('text'), 'queue second commit');
+    RmlUi::pump_events();
+    is($ib->get_attribute('value'), 'done', 'second commit replaces composition');
+    is($ia->get_attribute('value'), 'done', 'first committed input unchanged');
+    $ia->blur;
+    $ib->blur;
+    $ida->close;
+    $idb->close;
     $wb->hide;
     ok(!$wb->is_visible && $wa->is_visible, 'independent visibility');
     $wb->show;

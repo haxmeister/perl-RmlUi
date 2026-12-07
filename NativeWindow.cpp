@@ -511,6 +511,17 @@ bool PushTestEvent(Rml::Context* context, const Rml::String& type) {
         event.key.key = SDLK_A;
         event.key.scancode = SDL_SCANCODE_A;
         event.key.down = type == "keydown";
+    } else if (type == "edit" || type == "edit-clear") {
+        event.type = SDL_EVENT_TEXT_EDITING;
+        event.edit.windowID = window_id;
+        // Static strings stay valid until the queued event is consumed.
+        event.edit.text = type == "edit" ? "pre" : "";
+        event.edit.start = type == "edit" ? 3 : 0;
+        event.edit.length = 0;
+    } else if (type == "text") {
+        event.type = SDL_EVENT_TEXT_INPUT;
+        event.text.windowID = window_id;
+        event.text.text = "done";
     } else if (type == "close") {
         event.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
         event.window.windowID = window_id;
