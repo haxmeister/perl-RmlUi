@@ -199,9 +199,9 @@ for every native window without waiting, and RmlUi::next_update_delay()
 to find the earliest requested timed update.
 
 On Linux and FreeBSD with SDL's X11 backend, RmlUi::event_fd() can return
-a borrowed X11 connection fd. Watch for read readiness but never read,
-write or close it yourself. It is a wakeup hint, not a complete SDL
-event source. SDL can also have queued events or other input when the
+a file descriptor for SDL's X11 connection. Your event loop can watch
+it and wake up when X11 has data. Never read, write or close it yourself.
+SDL owns it. This is a wakeup hint, not a complete SDL event source. SDL can also have queued events or other input when the
 fd is not readable. Always pump before waiting and keep a fallback
 timer. The example uses a 50 ms fallback but only renders when events
 arrive or an update is due. Remove the watch before shutdown and

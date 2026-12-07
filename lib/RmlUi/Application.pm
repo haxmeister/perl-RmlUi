@@ -144,9 +144,10 @@ RmlUi::Application - Convenient native desktop application lifecycle
 
 =head1 DESCRIPTION
 
-A thin wrapper around RmlUi's bundled SDL3/OpenGL backend. It owns a
-single native window and context, loads the bundled fonts by default,
-and handles event processing, updates, rendering and shutdown.
+This class gives you a simple way to run a desktop application with
+one window. It uses the built-in SDL3/OpenGL backend, loads the bundled
+fonts, handles input, updates the interface, draws frames and closes
+the application when you are done.
 Use on the main application thread. For multiple windows, use
 C<RmlUi::open_window>, C<RmlUi::create_window> and your own event loop.
 Do not mix this wrapper with a multi-window runtime.

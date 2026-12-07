@@ -406,8 +406,13 @@ RmlUi::Input - RmlUi keyboard identifiers and modifier masks
 
 =head1 DESCRIPTION
 
-Exports the key identifiers and modifier masks from RmlUi 6.3 on request.
-Use C<:keys>, C<:modifiers> or C<:all> to import groups. Modifier masks
-can be combined with bitwise OR. These are RmlUi codes, not OS scan codes.
+This module provides RmlUi 6.3 keyboard codes. Key codes identify keys,
+such as A or Enter. Modifier codes identify keys held down, such as
+Shift or Ctrl.
+
+Import individual constants or use C<:keys>, C<:modifiers> or C<:all>
+to import groups. Combine modifiers using Perl's bitwise OR operator.
+For example, C<KM_SHIFT | KM_CTRL> means both Shift and Ctrl are held.
+These are RmlUi codes, not operating system scan codes.
 
 =cut

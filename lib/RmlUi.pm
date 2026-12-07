@@ -763,23 +763,35 @@ exceptions. C<close> is safe to call again on an already closed window.
 
 =head1 DESCRIPTION
 
-Low-level, renderer-neutral and event-loop-neutral bindings for RmlUi.
-By default the binding installs a no-op renderer and uses RmlUi's
-default system and file interfaces. Supply a renderer object at initialization
-to receive native geometry, texture and scissor calls. C<open_window> installs the bundled SDL3/OpenGL 3.3 backend and opens a
-native desktop window. See L<RmlUi::Application> for the convenient native
-application lifecycle, and L<RmlUi::Renderer> for custom backends.
+RmlUi lets you build user interfaces in Perl with RML and RCSS.
+RML describes the parts of the interface, much like HTML. RCSS sets
+their appearance, much like CSS.
+
+Use C<open_window> to open a real desktop window with the built-in
+SDL3/OpenGL 3.3 backend. L<RmlUi::Application> is a simple way to run
+an application with one window. For more than one window, use the
+window and event loop methods described above.
+
+Use C<initialize> instead when you need to work without a window.
+By default, it uses a renderer that does not draw anything. You can
+also supply your own renderer and system services. See
+L<RmlUi::Renderer> and L<RmlUi::System>.
 
 =head1 FUNCTIONS
 
-C<defer($callback)> queues a CODE reference from an event listener to run
-once the outermost native call has finished successfully, before that call
-returns to Perl. This allows structural DOM changes without reentering
-native event dispatch. Deferred callbacks run in registration order and
-may invoke normal RmlUi methods. Nested event dispatches get their own
-batch. If native dispatch or a deferred callback throws, remaining queued
-callbacks are discarded and the exception propagates. C<defer> is only
-available inside event listeners, not renderer or system callbacks.
+C<defer($callback)> runs a piece of Perl code after RmlUi finishes
+handling the current event. This lets you safely close a window or
+change the document tree from an event listener.
+
+    $button->add_event_listener(click => sub {
+        RmlUi::defer(sub { $window->close });
+    });
+
+RmlUi runs the queued callbacks in order before the original native
+call returns to Perl. A new event dispatch has its own queue.
+If event dispatch or a queued callback throws an error, RmlUi skips
+the rest of that queue and passes the error back to Perl.
+Use C<defer> only in event listeners, not in renderer or system callbacks.
 
 C<open_window(title =E<gt> 'Example', width =E<gt> 800, height =E<gt> 600)>
 initializes the bundled backend and returns its context. It must be called
@@ -826,11 +838,13 @@ system clipboard interface (the native default is an in-process clipboard).
 
 =head1 OBJECTS
 
-All object handles are borrowed references. Releasing a Perl handle
-does not destroy a native context, document or element. Use C<close>
-explicitly for contexts and documents. C<is_valid> tests handle
-validity. Other methods throw on stale or fabricated handles. Missing elements,
-attributes and unknown properties return undef.
+A handle is a Perl object that refers to an existing native object.
+Dropping the Perl object does not close a context or document, or remove
+an element. Call C<close> to close a context or document.
+
+Use C<is_valid> to check whether the object still exists. Other methods
+throw an error if a handle has expired or is not genuine. Missing
+elements, attributes and unknown properties return undef.
 
 =head2 RmlUi::Context
 
@@ -929,21 +943,42 @@ listener token. The element retains the callback until removal, native
 element destruction, or runtime shutdown. Removing a listener returns
 true if it was attached to that element. A listener can remove itself.
 
-Callbacks receive a blessed RmlUi::Event hash reference with C<type>, C<phase> (capture,
-target or bubble), C<target>, C<current_target> (checked element handles,
-or undef if no live document owns the element), and C<parameters> (a
-copied hash of supported scalar values; unsupported native types are
-undef). The snapshot may outlive the event. During its callback only, call
+Each callback receives a RmlUi::Event object, which is a hash reference.
+It contains the following fields:
+
+=over 4
+
+=item C<type>
+
+The event name, such as click.
+
+=item C<phase>
+
+The stage of event delivery: capture, target or bubble.
+
+=item C<target>, C<current_target>
+
+The element that received the event and the element whose listener is
+running. These are checked element handles, or undef if the element
+has no live document.
+
+=item C<parameters>
+
+A copy of the event values in a hash. Unsupported native types are undef.
+
+=back
+
+You can keep this copy after the event ends. During its callback only, call
 C<is_interruptible>, C<stop_propagation> or C<stop_immediate_propagation>
 on the event object. C<is_active> reports whether these methods are
 currently available; calling them on an expired snapshot throws. Synthetic event parameters
 are strings. C<dispatch_event> returns the native
 propagation result.
 
-Callback exceptions are rethrown after the outermost native operation
-finishes, including operations such as document close. Additional Perl
-listeners are skipped after the first exception. The native operation
-may already have completed and is not rolled back.
+If a callback throws an error, RmlUi finishes the native operation
+before passing that error back to Perl. It skips later Perl listeners
+for that operation. The operation may already have changed the
+interface. RmlUi does not undo those changes.
 
 Callbacks may read DOM state, change CSS properties, and remove
 listeners. Structural DOM changes, attribute changes, document/context
@@ -999,10 +1034,10 @@ interactive SVG DOM APIs are not provided. Use trusted local assets.
 
 =head1 LIMITATIONS
 
-One interpreter and thread may own the native runtime at a time.
-Handles are not transferable to Perl ithreads. A competing interpreter
-cannot initialize the runtime until the owner shuts it down. Forking an initialized
-runtime is unsupported. The default headless renderer does not draw to a
+Only one Perl interpreter and thread can own the native runtime at a
+time. Keep native window operations on the main thread. Do not pass
+handles to other Perl threads or fork while the runtime is active.
+Another interpreter cannot start RmlUi until the owner shuts it down. The default headless renderer does not draw to a
 screen. The SDL3/OpenGL backend and application-supplied renderers support
 real rendering. Explicit shutdown is recommended; an END block
 also shuts down the runtime when its owning interpreter exits.
