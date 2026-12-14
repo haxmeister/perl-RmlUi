@@ -34,6 +34,8 @@ $m->bind_event_callback(select_item => sub {
 });
 my @other;
 $other->bind_event_callback(select_item => sub { shift; push @other, [@_] });
+$other->bind_event_callback(fail => sub {});
+$other->bind_event_callback(stop => sub {});
 my $ran = 0;
 $m->bind_event_callback(fail => sub {
     RmlUi::defer(sub { ++$ran });
@@ -43,7 +45,8 @@ $m->bind_event_callback(stop => sub {
     my ($event) = @_;
     $event->stop_propagation;
 });
-my $closure = sub {};
+sub make_callback { my $value = shift; return sub { $value } }
+my $closure = make_callback(1);
 my $weak = $closure;
 weaken($weak);
 $m->bind_event_callback(keep => $closure);
@@ -118,7 +121,7 @@ $db->get_element_by_id('select')->dispatch_event('click');
 is(scalar @other, 2, 'other context callback survives');
 my $again = RmlUi::create_context('event_a', 100, 100);
 my $new = $again->create_data_model('status', {});
-my $shutdown_cb = sub {};
+my $shutdown_cb = make_callback(2);
 my $shutdown_weak = $shutdown_cb;
 weaken($shutdown_weak);
 $new->bind_event_callback(select_item => $shutdown_cb);
