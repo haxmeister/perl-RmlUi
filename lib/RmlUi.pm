@@ -960,6 +960,16 @@ all its scalar children are writable, even after a Perl replacement.
 RML cannot add or remove keys or array items or replace a whole
 container. Perl can still set all declared roots.
 
+RmlUi 6.3 does not accept brackets on the left side of a data-event
+assignment. Use an alias or a data-for loop to assign an array member:
+
+    <div data-alias-first="items[0]">
+        <button data-event-click="first.name = 'New'">Rename</button>
+    </div>
+
+A form binding can use an indexed address directly, such as
+C<data-value="items[0].name">.
+
 Native controls supply their own types: text and some other controls
 send strings, checkboxes send booleans, and arithmetic sends numbers.
 Use C<get> after the native call returns to read the latest value.

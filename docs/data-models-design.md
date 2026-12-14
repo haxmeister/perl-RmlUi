@@ -178,7 +178,10 @@ native control types and normalize numeric types as for Perl scalars.
 Upstream DataControllerValue and DataExpressionInterface mark the root
 dirty after successful Set; success includes equal assignments. Do not
 add a separate change event system. Read values after native dispatch;
-use defer from callbacks.
+use defer from callbacks. The upstream 6.3 assignment parser does not
+accept bracket indices on the left side; use a data alias or data-for
+iterator for event assignments to array members. DataControllerValue
+resolves indexed addresses directly. Keep tests for both native paths.
 
 ## Acceptance tests
 

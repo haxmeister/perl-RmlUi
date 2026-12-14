@@ -41,7 +41,9 @@ my $rml = <<'RML';
 <div id="info">{{info.name}}</div>
 <div id="items"><div data-for="item : items">{{item.name}}</div></div>
 <button id="assign" data-event-click="volume = 75">Assign</button>
-<button id="nested" data-event-click="info.name = 'Second'; items[0].name = 'Two'">Nested</button>
+<button id="nested" data-event-click="info.name = 'Second'">Nested</button>
+<input id="item_name" type="text" data-value="items[0].name"/>
+<div data-alias-first="items[0]"><button id="array_assign" data-event-click="first.name = 'Two'">Array</button></div>
 <button id="locked" data-event-click="title = 'Bad'">Locked</button>
 <button id="locked_child" data-event-click="locked.name = 'Bad'">Locked child</button>
 <button id="container" data-event-click="info = 'Bad'">Container</button>
@@ -91,8 +93,12 @@ is($m->get('volume'), 75, 'native arithmetic assignment');
 $a->update;
 is(0 + $range->get_attribute('value'), 75, 'assignment updates range view');
 $da->get_element_by_id('nested')->dispatch_event('click');
+$da->get_element_by_id('array_assign')->dispatch_event('click');
 is($m->get('info')->{name}, 'Second', 'native nested record assignment');
-is($m->get('items')->[0]{name}, 'Two', 'native nested array assignment');
+is($m->get('items')->[0]{name}, 'Two', 'native array assignment through alias');
+$da->get_element_by_id('item_name')->dispatch_event('change', { value => 'Via input' });
+is($m->get('items')->[0]{name}, 'Via input', 'indexed native data-value writes array member');
+$da->get_element_by_id('array_assign')->dispatch_event('click');
 ok($m->_test_is_dirty('info') && $m->_test_is_dirty('items'), 'nested writes dirty roots');
 $a->update;
 is($da->get_element_by_id('info')->get_inner_rml, 'Second', 'nested text view updated');
@@ -114,6 +120,7 @@ ok($m->set(username => 'Perl'), 'Perl can replace writable scalar');
 $a->update;
 is($name->get_attribute('value'), 'Perl', 'Perl update reaches control');
 $da->get_element_by_id('nested')->dispatch_event('click');
+$da->get_element_by_id('array_assign')->dispatch_event('click');
 is($m->get('info')->{name}, 'Second', 'record remains writable after replacement');
 is($m->get('items')->[0]{name}, 'Two', 'array remains writable after replacement');
 $name->dispatch_event('change', { value => 'Again' });
