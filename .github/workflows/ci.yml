@@ -143,3 +143,62 @@ jobs:
               sleep 1
             done
             RMLUI_TEST_WINDOW=1 MAKE=gmake sh tools/test-dist.sh
+
+  sanitizers:
+    name: Linux ASan and UBSan (Perl 5.44)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build and display dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang cmake pkg-config ca-certificates \
+            libfreetype6-dev fonts-dejavu-core adwaita-icon-theme \
+            libgl1-mesa-dev libgl1-mesa-dri mesa-utils xvfb xauth \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
+            libxfixes-dev libxss-dev libxtst-dev libxkbcommon-dev libxrender-dev \
+            libasound2-dev libudev-dev
+      - uses: shogo82148/actions-setup-perl@v1
+        with:
+          perl-version: '5.44'
+          multi-thread: 'true'
+      - name: Install CPAN prerequisites
+        env:
+          MAKEFLAGS: -j2
+        run: |
+          cpanm --mirror https://www.cpan.org --mirror-only --verbose ExtUtils::MakeMaker Alien::FreeType Alien::LunaSVG~0.02 Alien::SDL3::Native Alien::RmlUi~0.04
+          cpanm --mirror https://www.cpan.org --mirror-only --verbose --installdeps .
+      - name: Build instrumented XS and native window adapter
+        run: |
+          CXX=clang++ perl Makefile.PL
+          make -j2 OPTIMIZE='-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer' \
+            LDDLFLAGS="$(perl -MConfig -e 'print $Config{lddlflags}') -fsanitize=address,undefined -shared-libasan"
+          runtime=$(clang++ -print-file-name=libclang_rt.asan-x86_64.so)
+          test -f "$runtime"
+          # Confirm instrumentation is linked rather than merely requested.
+          readelf -d blib/arch/auto/RmlUi/RmlUi.so | grep 'NEEDED.*libclang_rt.asan'
+          nm -D blib/arch/auto/RmlUi/RmlUi.so | grep '__asan_report_load' > /dev/null
+          nm -D blib/arch/auto/RmlUi/RmlUi.so | grep '__ubsan_handle_' > /dev/null
+          echo "ASAN_RUNTIME=$runtime" >> "$GITHUB_ENV"
+      - name: Headless lifetime and regression tests under sanitizers
+        env:
+          ASAN_OPTIONS: detect_leaks=0:halt_on_error=1:abort_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          env -u DISPLAY -u WAYLAND_DISPLAY -u RMLUI_TEST_WINDOW \
+            LD_PRELOAD="$ASAN_RUNTIME" \
+            perl -Mblib -MTest::Harness -e 'runtests(@ARGV)' t/*.t
+      - name: Native model and multi-window tests under sanitizers
+        env:
+          ASAN_OPTIONS: detect_leaks=0:halt_on_error=1:abort_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+          SDL_VIDEODRIVER: x11
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          RMLUI_TEST_WINDOW: '1'
+        run: |
+          xvfb-run -a -s '-screen 0 1280x720x24 +extension GLX' \
+            env LD_PRELOAD="$ASAN_RUNTIME" \
+            perl -Mblib -MTest::Harness -e 'runtests(@ARGV)' \
+              t/17-multi-window.t t/18-data-models.t t/19-data-model-trees.t \
+              t/20-data-model-events.t t/21-data-model-windows.t t/22-data-model-writable.t

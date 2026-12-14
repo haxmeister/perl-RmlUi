@@ -183,6 +183,20 @@ accept bracket indices on the left side; use a data alias or data-for
 iterator for event assignments to array members. DataControllerValue
 resolves indexed addresses directly. Keep tests for both native paths.
 
+## Sanitizer checkpoint
+
+A separate Linux CI job builds the XS code and native window adapter
+with Clang AddressSanitizer and UndefinedBehaviorSanitizer. It verifies
+that both kinds of instrumentation are present, then runs the headless
+regression suite and the native multi-window and data model tests under
+Xvfb. Errors are fatal. The normal platform matrix is unchanged.
+
+The installed Alien libraries and Perl itself are not instrumented by
+this job. LeakSanitizer is disabled because a normal Perl executable and
+its dependencies may retain allocations at exit. This job checks
+instrumented memory accesses and undefined behavior; it does not prove
+the absence of leaks or errors inside uninstrumented libraries.
+
 ## Acceptance tests
 
 - Native text, conditional and style binding update from a scalar.
