@@ -49,5 +49,6 @@ t/17-multi-window.t
 t/18-data-models.t
 t/19-data-model-trees.t
 t/20-data-model-events.t
+t/21-data-model-windows.t
 third_party/README.md
 third_party/stb_image.h

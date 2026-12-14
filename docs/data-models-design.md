@@ -150,6 +150,20 @@ ownership is enough and avoids unloading a model under a live document.
    data store and distribute changes to each context; RmlUi itself
    should not depend on PXDE or choose a provider architecture.
 
+## Native multi-window checkpoint
+
+Use the same model and action names in two native windows. Change
+scalar and array roots independently, update and render each context,
+and send SDL key events through the shared event pump. Verify that
+only the intended model receives its action. Defer model updates and
+window closure until the native event returns. Check that closing a
+window releases its closures and invalidates only its handles, that
+reusing a context name does not revive old handles, and that the last
+window and explicit runtime shutdown release all remaining models.
+
+The graphical test is opt-in through RMLUI_TEST_WINDOW=1, like the
+existing window tests. No new public API is needed.
+
 ## Acceptance tests
 
 - Native text, conditional and style binding update from a scalar.
