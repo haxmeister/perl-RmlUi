@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <memory>
 #include <RmlUi/Core/DataModelHandle.h>
+#include <RmlUi/Core/DataVariable.h>
 #include <utility>
 
 #include "EXTERN.h"
@@ -46,13 +47,85 @@ public:
 
 enum class Kind { Context, Document, Element, DataModel };
 
-struct ScalarModel {
-    Rml::DataModelHandle native;
-    // Root names are fixed. The map is never structurally changed after binding.
-    std::unordered_map<Rml::String, Rml::Variant> values;
+using NodeType = Rml::DataVariableType;
+
+struct ModelNode {
+    NodeType type = NodeType::Scalar;
+    Rml::Variant scalar;
+    std::unordered_map<Rml::String, std::unique_ptr<ModelNode>> members;
+    std::vector<std::unique_ptr<ModelNode>> items;
+
+    bool equals(const ModelNode& other) const {
+        if (type != other.type) return false;
+        if (type == NodeType::Scalar) return scalar == other.scalar;
+        if (type == NodeType::Array) {
+            if (items.size() != other.items.size()) return false;
+            for (size_t i = 0; i < items.size(); ++i)
+                if (!items[i]->equals(*other.items[i])) return false;
+        } else {
+            if (members.size() != other.members.size()) return false;
+            for (const auto& entry : members) {
+                auto it = other.members.find(entry.first);
+                if (it == other.members.end() || !entry.second->equals(*it->second)) return false;
+            }
+        }
+        return true;
+    }
 };
 
-using ContextModels = std::unordered_map<Rml::String, std::unique_ptr<ScalarModel>>;
+// RmlUi 6.3 resolves a DataAddress from the root on each access.
+// Only the root pointer is retained by the model. Child pointers are
+// borrowed for the duration of a native lookup, not stored in views.
+class ModelDefinition final : public Rml::VariableDefinition {
+public:
+    explicit ModelDefinition(NodeType type) : VariableDefinition(type) {}
+    bool Get(void* ptr, Rml::Variant& out) override {
+        auto* node = static_cast<ModelNode*>(ptr);
+        if (node->type != NodeType::Scalar) return false;
+        out = node->scalar;
+        return true;
+    }
+    bool Set(void*, const Rml::Variant&) override { return false; }
+    int Size(void* ptr) override {
+        auto* node = static_cast<ModelNode*>(ptr);
+        return node->type == NodeType::Array ? int(node->items.size()) : 0;
+    }
+    Rml::DataVariable Child(void* ptr, const Rml::DataAddressEntry& address) override;
+    // Upstream reflection has no instance pointer. These definitions
+    // describe dynamic Perl records, not a registered fixed C++ struct.
+    Rml::StringList ReflectMemberNames() override { return {}; }
+};
+
+static Rml::DataVariable model_variable(ModelNode* node) {
+    static ModelDefinition scalar(NodeType::Scalar);
+    static ModelDefinition array(NodeType::Array);
+    static ModelDefinition record(NodeType::Struct);
+    auto* definition = node->type == NodeType::Array ? &array :
+        (node->type == NodeType::Struct ? &record : &scalar);
+    return Rml::DataVariable(definition, node);
+}
+
+Rml::DataVariable ModelDefinition::Child(void* ptr, const Rml::DataAddressEntry& address) {
+    auto* node = static_cast<ModelNode*>(ptr);
+    if (node->type == NodeType::Array) {
+        if (address.name == "size")
+            return Rml::MakeLiteralIntVariable(int(node->items.size()));
+        if (address.index >= 0 && size_t(address.index) < node->items.size())
+            return model_variable(node->items[size_t(address.index)].get());
+    } else if (node->type == NodeType::Struct && address.index < 0) {
+        auto it = node->members.find(address.name);
+        if (it != node->members.end()) return model_variable(it->second.get());
+    }
+    return {};
+}
+
+struct NativeModel {
+    Rml::DataModelHandle native;
+    // Roots stay at stable addresses until their context is destroyed.
+    std::unordered_map<Rml::String, ModelNode> values;
+};
+
+using ContextModels = std::unordered_map<Rml::String, std::unique_ptr<NativeModel>>;
 static std::unordered_map<UV, ContextModels> data_models;
 
 struct Handle {
@@ -61,7 +134,7 @@ struct Handle {
     UV generation;
     Rml::ObserverPtr<Rml::Element> element;
     SV* referent = nullptr; // borrowed identity; never dereferenced
-    ScalarModel* model = nullptr; // owned by the context generation
+    NativeModel* model = nullptr; // owned by the context generation
 };
 
 static HeadlessRenderer renderer;
@@ -278,7 +351,55 @@ static bool model_value(pTHX_ SV* sv, Rml::Variant& out) {
     return false;
 }
 
-static ScalarModel* checked_model(pTHX_ SV* self) {
+// Copy and validate the complete tree before touching native bindings.
+// No Perl magic, blessed containers, sparse arrays or cycles are allowed.
+// A shared but acyclic reference is copied independently at each path.
+struct ModelCopy {
+    size_t remaining = 100000;
+    std::vector<const SV*> ancestors;
+};
+
+static bool model_tree(pTHX_ SV* sv, ModelNode& out, ModelCopy& copy, unsigned depth) {
+    if (!sv || !copy.remaining || depth > 32 || SvMAGICAL(sv)) return false;
+    --copy.remaining;
+    if (!SvROK(sv)) return model_value(aTHX_ sv, out.scalar);
+    SV* referent = SvRV(sv);
+    if (SvOBJECT(referent) || SvMAGICAL(referent)) return false;
+    for (auto* ancestor : copy.ancestors)
+        if (ancestor == referent) return false;
+    copy.ancestors.push_back(referent);
+    if (SvTYPE(referent) == SVt_PVHV) {
+        out.type = NodeType::Struct;
+        auto* hash = reinterpret_cast<HV*>(referent);
+        hv_iterinit(hash);
+        while (HE* entry = hv_iternext(hash)) {
+            I32 length;
+            const char* key = hv_iterkey(entry, &length);
+            if (length < 0 || !model_name(key, size_t(length), true)) return false;
+            auto child = std::make_unique<ModelNode>();
+            if (!model_tree(aTHX_ hv_iterval(hash, entry), *child, copy, depth + 1))
+                return false;
+            out.members.emplace(Rml::String(key, size_t(length)), std::move(child));
+        }
+    } else if (SvTYPE(referent) == SVt_PVAV) {
+        out.type = NodeType::Array;
+        auto* array = reinterpret_cast<AV*>(referent);
+        const auto last = av_len(array);
+        if (last >= 0 && size_t(last) >= copy.remaining) return false;
+        if (last >= 0) out.items.reserve(size_t(last) + 1);
+        for (decltype(av_len(array)) i = 0; i <= last; ++i) {
+            SV** value = av_fetch(array, i, 0);
+            auto child = std::make_unique<ModelNode>();
+            if (!value || !model_tree(aTHX_ *value, *child, copy, depth + 1))
+                return false;
+            out.items.push_back(std::move(child));
+        }
+    } else return false;
+    copy.ancestors.pop_back();
+    return true;
+}
+
+static NativeModel* checked_model(pTHX_ SV* self) {
     require_outside_callback(aTHX);
     require_runtime(aTHX);
     auto* h = find_handle(aTHX_ self);
@@ -339,6 +460,28 @@ static SV* event_value(pTHX_ const Rml::Variant& value) {
         case Rml::Variant::STRING: return text_sv(aTHX_ value.Get<Rml::String>());
         // Do not expose pointer-valued or complex native variants.
         default: return newSV(0);
+    }
+}
+
+static SV* model_to_sv(pTHX_ const ModelNode& node) {
+    if (node.type == NodeType::Struct) {
+        HV* hash = newHV();
+        for (const auto& entry : node.members)
+            hv_store(hash, entry.first.data(), I32(entry.first.size()),
+                model_to_sv(aTHX_ *entry.second), 0);
+        return newRV_noinc(reinterpret_cast<SV*>(hash));
+    }
+    if (node.type == NodeType::Array) {
+        AV* array = newAV();
+        for (const auto& child : node.items)
+            av_push(array, model_to_sv(aTHX_ *child));
+        return newRV_noinc(reinterpret_cast<SV*>(array));
+    }
+    const auto& value = node.scalar;
+    switch (value.GetType()) {
+        case Rml::Variant::INT64: return newSViv(static_cast<IV>(value.Get<int64_t>()));
+        case Rml::Variant::UINT64: return newSVuv(static_cast<UV>(value.Get<uint64_t>()));
+        default: return event_value(aTHX_ value);
     }
 }
 
@@ -1435,10 +1578,14 @@ set(self, key, value)
                     auto it = model->values.find(name);
                     if (it == model->values.end()) failure = "Unknown data variable";
                     else {
-                        Rml::Variant next;
-                        if (!model_value(aTHX_ value, next)) failure = "Unsupported data model scalar";
+                        ModelNode next;
+                        ModelCopy copy;
+                        if (!model_tree(aTHX_ value, next, copy, 0))
+                            failure = "Unsupported data model value (invalid scalar, container, cycle or limit)";
+                        else if (it->second.type != next.type)
+                            failure = "Cannot change data variable root type";
                         else {
-                            RETVAL = it->second != next;
+                            RETVAL = !it->second.equals(next);
                             if (RETVAL) {
                                 it->second = std::move(next);
                                 model->native.DirtyVariable(name);
@@ -1459,21 +1606,13 @@ get(self, key)
     CODE:
         {
             auto* model = checked_model(aTHX_ self);
-            const Rml::Variant* value = nullptr;
+            const ModelNode* value = nullptr;
             if (model_key(key)) {
                 auto it = model->values.find(Rml::String(SvPVX(key), SvCUR(key)));
                 if (it != model->values.end()) value = &it->second;
             }
             if (!value) croak("Unknown data variable");
-            switch (value->GetType()) {
-                case Rml::Variant::INT64:
-                    RETVAL = newSViv(static_cast<IV>(value->Get<int64_t>()));
-                    break;
-                case Rml::Variant::UINT64:
-                    RETVAL = newSVuv(static_cast<UV>(value->Get<uint64_t>()));
-                    break;
-                default: RETVAL = event_value(aTHX_ *value); break;
-            }
+            RETVAL = model_to_sv(aTHX_ *value);
         }
     OUTPUT:
         RETVAL
@@ -1563,7 +1702,9 @@ create_data_model(self, name, values)
                     if (models.count(model_name_string)) {
                         failure = "Duplicate data model name";
                     } else {
-                        auto model = std::make_unique<ScalarModel>();
+                        auto model = std::make_unique<NativeModel>();
+                        ModelCopy copy;
+                        copy.ancestors.push_back(reinterpret_cast<SV*>(hash));
                         while (HE* entry = hv_iternext(hash)) {
                             I32 length;
                             const char* key = hv_iterkey(entry, &length);
@@ -1571,9 +1712,9 @@ create_data_model(self, name, values)
                                 failure = "Invalid or reserved data variable name";
                                 break;
                             }
-                            Rml::Variant value;
-                            if (!model_value(aTHX_ hv_iterval(hash, entry), value)) {
-                                failure = "Unsupported data model scalar";
+                            ModelNode value;
+                            if (!model_tree(aTHX_ hv_iterval(hash, entry), value, copy, 0)) {
+                                failure = "Unsupported data model value (invalid scalar, container, cycle or limit)";
                                 break;
                             }
                             model->values.emplace(Rml::String(key, size_t(length)), std::move(value));
@@ -1586,9 +1727,12 @@ create_data_model(self, name, values)
                                 // No map insertions or erasures after this point.
                                 for (auto& pair : model->values) {
                                     auto* value = &pair.second;
-                                    if (!constructor.BindFunc(pair.first, [value](Rml::Variant& out) {
-                                            out = *value;
-                                        })) {
+                                    const bool bound = value->type == NodeType::Scalar
+                                        ? constructor.BindFunc(pair.first, [value](Rml::Variant& out) {
+                                            out = value->scalar;
+                                        })
+                                        : constructor.BindCustomDataVariable(pair.first, model_variable(value));
+                                    if (!bound) {
                                         failure = "Cannot bind native data variable";
                                         break;
                                     }

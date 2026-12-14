@@ -876,7 +876,8 @@ write to them. Call these methods outside callbacks.
 
 Names start with an ASCII letter and contain only ASCII letters,
 digits and underscores. Variable names cannot be RmlUi reserved words.
-The set of keys is fixed when you create the model.
+The root keys and their kinds (scalar, hash or array) are fixed when
+you create the model.
 
 Use plain strings or numbers. A string with a numeric value, such as
 C<'007'>, stays a string. If a scalar holds both a string and a number,
@@ -885,8 +886,31 @@ booleans and come back as 0 or 1. Older Perls can use numbers 0 and 1.
 Numbers with a fraction are stored as doubles. Integers outside
 -9007199254740991 to 9007199254740991 are rejected because RmlUi uses
 doubles in expressions. For larger exact values, use strings.
-Text must not contain NUL bytes. Undef, references, tied or magical
-values, and nonfinite numbers are not supported. Use an ordinary hash.
+Text must not contain NUL bytes. Undef, tied or magical values, blessed
+objects and nonfinite numbers are not supported.
+
+You can also use plain hashes and arrays:
+
+    my $model = $context->create_data_model('example', {
+        system => { cpu => 12 },
+        items  => [ { name => 'First' }, { name => 'Second' } ],
+    });
+
+    $model->set(items => [ { name => 'New' } ]);
+
+Use C<{{system.cpu}}> and C<data-for="item : items"> in RML.
+C<set> replaces a whole root value. C<get> returns a deep copy.
+Changing either the input or the returned copy does not change the
+model. Equal trees do not mark a root dirty. Arrays can grow or
+shrink, and C<items.size> gives the current length. Keep the nested
+keys and types used by your RML consistent when replacing a value.
+
+Hash keys follow the same rules as root variable names. Arrays must
+not have holes. Cycles are rejected; shared references are copied
+separately. Each create or set call accepts at most 100,000 value
+nodes, nested at most 32 levels below a root value. Invalid data
+leaves the old value unchanged. Native struct-member reflection
+is not available for these dynamic records.
 
 Dropping a model handle does not remove the model. Closing its context
 or shutting down RmlUi makes the handle invalid. There is no public

@@ -102,7 +102,7 @@ ok(!eval { $a->create_data_model('status', {}); 1 }, 'duplicate model');
 for my $bad ('', '1key', 'has.dot', 'true', 'it_index') {
     ok(!eval { $a->create_data_model('bad', { $bad => 1 }); 1 }, 'bad root name');
 }
-ok(!eval { $a->create_data_model('bad', { good => 1, bad => [] }); 1 },
+ok(!eval { $a->create_data_model('bad', { good => 1, bad => sub {} }); 1 },
     'invalid initial values rejected atomically');
 my $retry = $a->create_data_model('bad', { good => 1 });
 ok($retry->is_valid, 'failed creation leaves name reusable');

@@ -1,6 +1,6 @@
 # Native data models: proposed Perl API
 
-Status: experimental scalar implementation on the development branch. Later checkpoints remain design proposals; the API is not released.
+Status: experimental scalar and structural implementation on the development branch. Later checkpoints remain design proposals; the API is not released.
 
 ## Goal
 
@@ -61,8 +61,7 @@ larger exact values. Fractional numbers use native double precision;
 upstream text formatting can round them for display. Names use ASCII
 letters, digits and underscores, starting with a letter; variable names
 must also avoid upstream reserved names. Set returns whether the value
-changed. All keys are fixed. No public model removal, callbacks,
-nested values or writable bindings in this checkpoint.
+changed. All keys are fixed. No public model removal, callbacks or writable bindings yet.
 
 ## Native implementation options
 
@@ -77,14 +76,29 @@ until the native context is destroyed. Use a stable native storage address. In t
 getter captures a pointer to a value in a fixed, node-based map;
 no keys are added or removed after binding.
 
-Nested hashes and arrays can later use custom VariableDefinition objects,
-with separate Scalar, Struct and Array definitions. Investigate the
-lifetime of child addresses across native updates, array replacements
-and structural views before choosing the storage representation.
-Do not expose borrowed Perl SV pointers or mutate Perl values during
-native traversal. Copy and validate input trees before committing them;
-reject cycles, unsupported references and excessive depth. Stable root
-types and keys should be the initial contract.
+## Structural checkpoint
+
+RmlUi 6.3 DataModel::GetVariable walks the root and child addresses on
+each lookup. DataViewFor stores paths and indices, not child pointers.
+Its structural update adds or removes elements as array length changes.
+
+Keep each root node at a stable address. Bind scalar roots with BindFunc
+and hash/array roots with BindCustomDataVariable. Three native definitions
+provide scalar reads, struct child lookup, and array child lookup/size.
+Child addresses are valid for a native lookup only. All model access
+stays outside native callbacks, so a tree cannot change during traversal.
+
+Copy and validate before replacing the root contents. Compare complete
+trees before dirtying the root. The root kind and root keys cannot change.
+Nested fields may change, but applications must keep fields used by RML
+consistent. No borrowed Perl SVs are retained. Reject cycles, sparse
+arrays, objects, magic and invalid keys; limit depth to 32 below the
+root and nodes to 100,000 per operation. Shared input references are
+copied by value. Get returns a deep copy. Dynamic records do not expose
+native member reflection, which has no instance pointer.
+
+See Source/Core/DataModel.cpp and Source/Core/DataViewDefault.cpp in
+RmlUi 6.3 for the address and structural-view implementation.
 
 ## Ownership and error handling
 
