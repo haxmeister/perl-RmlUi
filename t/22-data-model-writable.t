@@ -7,6 +7,10 @@ use RmlUi;
 RmlUi::initialize();
 my $a = RmlUi::create_context('write_a', 320, 240);
 my $b = RmlUi::create_context('write_b', 320, 240);
+# These headless tests also run native text layout. Load the same bundled
+# font as the window backend, without requiring a display.
+RmlUi::_default_font($a);
+RmlUi::_default_font($b);
 
 for my $bad ({ writable => ['missing'] }, { writable => ['text', 'text'] },
              { writable => 'text' }, { writable => [undef] },

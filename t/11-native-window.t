@@ -1,6 +1,7 @@
 use strict;
 use warnings;
 use Test::More;
+use File::Temp qw(tempfile);
 use RmlUi;
 
 ok(RmlUi->can('open_window'), 'native window entry point');
@@ -63,4 +64,37 @@ SKIP: {
     ok(RmlUi::initialize(), 'headless after native shutdown');
     RmlUi::shutdown();
 }
+subtest 'bundled font ready before initial document layout' => sub {
+    plan skip_all => 'set RMLUI_TEST_WINDOW=1 to exercise native fonts'
+        unless $ENV{RMLUI_TEST_WINDOW};
+
+    # Native logs do not use Perl's warning handler. Capture both streams
+    # in a separate process so the test harness continues to receive TAP.
+    my ($fh, $log) = tempfile(UNLINK => 1);
+    close $fh or die "Cannot close temporary log: $!";
+    my $program = <<'PERL';
+open STDOUT, '>', $ARGV[0] or die "Cannot open log: $!";
+open STDERR, '>&', \*STDOUT or die "Cannot redirect stderr: $!";
+my $a = RmlUi::open_window(width => 320, height => 240);
+my $b = RmlUi::create_window('font_second', width => 320, height => 240);
+for my $ctx ($a, $b) {
+    my $doc = $ctx->load_document_from_string(
+        '<rml><body><div id="text" style="display:inline-block">Hello <b>world</b></div></body></rml>');
+    die "Document load failed" unless $doc;
+    $doc->show;
+    $ctx->update or die "Context update failed";
+    my ($w, $h) = $doc->get_element_by_id('text')->client_size;
+    die "Bundled font has no layout" unless $w > 0 && $h > 0;
+    $ctx->render or die "Context render failed";
+}
+RmlUi::shutdown();
+PERL
+    my $status = system($^X, '-Mblib', '-MRmlUi', '-e', $program, $log);
+    open my $read, '<', $log or die "Cannot read font log: $!";
+    my $output = do { local $/; <$read> };
+    close $read;
+    is($status, 0, 'both windows render bundled text') or diag($output);
+    unlike($output, qr/No font face defined/, 'no missing font warning at document load or render');
+};
+
 done_testing;

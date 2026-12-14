@@ -8,6 +8,10 @@ use RmlUi;
 RmlUi::initialize();
 my $a = RmlUi::create_context('event_a', 320, 240);
 my $b = RmlUi::create_context('event_b', 320, 240);
+# These headless tests also run native text layout. Load the same bundled
+# font as the window backend, without requiring a display.
+RmlUi::_default_font($a);
+RmlUi::_default_font($b);
 my $m = $a->create_data_model('status', { message => 'Ready', count => 7 });
 my $other = $b->create_data_model('status', { message => 'Other', count => 9 });
 my (@args, @order, $saved, @rejected);
@@ -131,6 +135,6 @@ ok(!defined $shutdown_weak, 'shutdown releases callback closure');
 ok(!$new->is_valid && !$other->is_valid, 'shutdown expires models');
 
 is(system($^X, '-Mblib', '-MRmlUi', '-e',
-    'RmlUi::initialize(); our $c=RmlUi::create_context("end",100,100); our $m=$c->create_data_model("status",{}); $m->bind_event_callback(run=>sub{}); our $d=$c->load_document_from_string(q{<rml><body data-model="status"><button data-event-click="run()">Run</button></body></rml>});'), 0,
+    'RmlUi::initialize(); our $c=RmlUi::create_context("end",100,100); RmlUi::_default_font($c); our $m=$c->create_data_model("status",{}); $m->bind_event_callback(run=>sub{}); our $d=$c->load_document_from_string(q{<rml><body data-model="status"><button data-event-click="run()">Run</button></body></rml>});'), 0,
     'END teardown with named event callback');
 done_testing;

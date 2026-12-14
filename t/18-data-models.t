@@ -8,6 +8,10 @@ use RmlUi;
 RmlUi::initialize();
 my $a = RmlUi::create_context('a', 320, 240);
 my $b = RmlUi::create_context('b', 320, 240);
+# These headless tests also run native text layout. Load the same bundled
+# font as the window backend, without requiring a display.
+RmlUi::_default_font($a);
+RmlUi::_default_font($b);
 my $input = { message => 'Ready', progress => 0, code => '007' };
 my $m = $a->create_data_model('status', $input);
 isa_ok($m, 'RmlUi::DataModel');
@@ -157,6 +161,6 @@ ok($next_model->is_valid && !$new->is_valid, 'runtime reuse does not revive mode
 RmlUi::shutdown();
 
 is(system($^X, '-Mblib', '-MRmlUi', '-e',
-    'RmlUi::initialize(); our $c=RmlUi::create_context("end",100,100); our $m=$c->create_data_model("status",{message=>"Ready"}); our $d=$c->load_document_from_string(q{<rml><body data-model="status">{{message}}</body></rml>}); $c->update;'), 0,
+    'RmlUi::initialize(); our $c=RmlUi::create_context("end",100,100); RmlUi::_default_font($c); our $m=$c->create_data_model("status",{message=>"Ready"}); our $d=$c->load_document_from_string(q{<rml><body data-model="status">{{message}}</body></rml>}); $c->update;'), 0,
     'END teardown with live model and document');
 done_testing;

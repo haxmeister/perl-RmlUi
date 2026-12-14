@@ -7,6 +7,10 @@ use RmlUi;
 RmlUi::initialize();
 my $a = RmlUi::create_context('tree_a', 320, 240);
 my $b = RmlUi::create_context('tree_b', 320, 240);
+# These headless tests also run native text layout. Load the same bundled
+# font as the window backend, without requiring a display.
+RmlUi::_default_font($a);
+RmlUi::_default_font($b);
 my $source = {
     system => { cpu => 12, label => 'café', nums => [7, 8] },
     items => [{ name => 'Alpha' }, { name => 'Beta' }],
@@ -131,6 +135,6 @@ ok($other->is_valid, 'closing context leaves other model live');
 RmlUi::shutdown();
 ok(!$other->is_valid, 'shutdown invalidates nested model');
 is(system($^X, '-Mblib', '-MRmlUi', '-e',
-    'RmlUi::initialize(); our $c=RmlUi::create_context("end",100,100); our $m=$c->create_data_model("status",{items=>[{name=>"Ready"}]}); our $d=$c->load_document_from_string(q{<rml><body data-model="status"><div data-for="item : items">{{item.name}}</div></body></rml>}); $c->update;'), 0,
+    'RmlUi::initialize(); our $c=RmlUi::create_context("end",100,100); RmlUi::_default_font($c); our $m=$c->create_data_model("status",{items=>[{name=>"Ready"}]}); our $d=$c->load_document_from_string(q{<rml><body data-model="status"><div data-for="item : items">{{item.name}}</div></body></rml>}); $c->update;'), 0,
     'END teardown with native structural views');
 done_testing;

@@ -402,6 +402,9 @@ sub _default_font {
         $fonts_loaded = 1;
     }
     $context->_set_root_font("LatoLatin") or die "Cannot set default font";
+    # Loading a document performs an initial layout immediately. Compute
+    # the root font before the document inherits its font properties.
+    $context->update or die "Cannot initialize default font";
 }
 
 sub _window_options {

@@ -12,6 +12,8 @@ Revision history for RmlUi
     - Add headless and native multi-window regression tests, including
       actual rendered pixel checks and a separate ASan/UBSan CI job.
     - Add a data-model example, API documentation and safe-use guidance.
+    - Compute the bundled default font before the first native document
+      layout, and load fonts in headless data model tests.
 
 0.06  2026-12-06
     - Require Alien::RmlUi 0.04 for native SVG rendering through LunaSVG.
