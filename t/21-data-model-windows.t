@@ -10,7 +10,9 @@ plan skip_all => 'set RMLUI_TEST_WINDOW=1 for native data model windows'
 my $rml = <<'RML';
 <rml><head><style>
 body { font-size: 16px; }
-#marker { width: 40px; height: 40px; background-color: red; }
+/* RmlUi defaults to inline display, even for a div. An empty inline
+   element does not produce the fixed-size box needed for pixel sampling. */
+#marker { display: block; width: 40px; height: 40px; }
 </style></head><body data-model="status">
 <div id="text">{{message}}</div>
 <div id="count">{{items.size}}</div>
@@ -54,7 +56,8 @@ sub make_view {
 sub check_color {
     my ($ctx, $doc, $expected, $label) = @_;
     my ($x, $y, $w, $h) = $doc->get_element_by_id('marker')->bounding_box;
-    ok($w > 0 && $h > 0, "$label marker has layout");
+    ok($w > 0 && $h > 0, "$label marker has layout")
+        or diag("marker box: ($x, $y, $w, $h)");
     my @rgb = unpack('C3', $ctx->_test_render_pixel(int($x + $w/2), int($y + $h/2)));
     ok(!grep(abs($rgb[$_] - $expected->[$_]) > 5, 0..2),
         "$label native rendered color (@rgb)");
