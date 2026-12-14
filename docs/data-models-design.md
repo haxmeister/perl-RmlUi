@@ -39,7 +39,8 @@ expression language. Existing applications without models are unchanged.
 Use a fixed set of named variables declared before loading documents.
 Reject unknown keys, duplicate model names and unsupported values.
 A set operation copies the value and marks its root dirty only when
-the value changes. No implicit context update, render or event pump.
+the value changes. No implicit context update, render, event pump or
+native window switch for get/set.
 Initially use read-only native variables: Perl can change them, but
 RML cannot assign to them. Define supported scalar conversion precisely
 before implementation; distinguish numeric values from strings using
@@ -72,8 +73,9 @@ DataModelHandle::DirtyVariable, and Context::RemoveDataModel.
 Start with BindFunc using a getter that copies a native-owned Variant
 and no setter. BindFunc avoids exposing pointers into Perl scalar storage.
 No Perl callback runs during a scalar getter. The model owns its values
-until the native context is destroyed. Use a stable native storage address
-and never capture a pointer into a movable container element.
+until the native context is destroyed. Use a stable native storage address. In the scalar checkpoint the
+getter captures a pointer to a value in a fixed, node-based map;
+no keys are added or removed after binding.
 
 Nested hashes and arrays can later use custom VariableDefinition objects,
 with separate Scalar, Struct and Array definitions. Investigate the

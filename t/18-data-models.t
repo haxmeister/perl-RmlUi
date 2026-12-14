@@ -21,7 +21,8 @@ my $extra = $a->create_data_model('extra', { message => 'Extra' });
 my $rml = '<rml><body data-model="status"><div id="text">{{message}}</div>'
     . '<div id="progress">{{progress}}%</div>'
     . '<div id="fill" data-style-width="progress + \'%\'"></div>'
-    . '<div id="complete" data-if="progress >= 100">Complete</div></body></rml>';
+    . '<div id="complete" data-if="progress >= 100">Complete</div>'
+    . '<button id="write" data-event-click="progress = 7">Write</button></body></rml>';
 my $da = $a->load_document_from_string($rml);
 my $db = $b->load_document_from_string($rml);
 $da->show;
@@ -52,6 +53,17 @@ is($fill->get_property('width'), '100%', 'style updated');
 isnt($complete->get_property('display'), 'none', 'condition updated');
 is($db->get_element_by_id('text')->get_inner_rml, 'Other', 'other context untouched');
 is($extra->get('message'), 'Extra', 'other model untouched');
+my $write = $da->get_element_by_id('write');
+$write->dispatch_event('click');
+is($m->get('progress'), 100, 'native RML assignment cannot write the binding');
+my ($callback_set, $callback_get);
+$write->add_event_listener(click => sub {
+    $callback_set = eval { $m->set(progress => 23); 1 };
+    $callback_get = eval { $m->get('progress'); 1 };
+});
+$write->dispatch_event('click');
+ok(!$callback_set && !$callback_get, 'model access rejected during native event callback');
+is($m->get('progress'), 100, 'callback cannot change model');
 
 for my $value ('', '000', -12, 1.25, 0) {
     $m->set(code => $value);
@@ -63,7 +75,27 @@ is($m->get('message'), 'café', 'get returns copy');
 for my $bad (undef, [], {}, sub {}, "bad\0text") {
     ok(!eval { $m->set(code => $bad); 1 }, 'bad scalar rejected');
 }
+my $inf = 0 + 'Inf';
+my $nan = 0 + 'NaN';
+for my $bad ($inf, $nan) {
+    ok(!eval { $m->set(code => $bad); 1 }, 'nonfinite number rejected');
+}
 is($m->get('code'), 0, 'failed set leaves old value');
+my $dual = '007';
+my $numeric = 0 + $dual;
+$m->set(code => $dual);
+is($m->get('code'), '007', 'string flag wins over numeric flag');
+my $latin = pack('C*', 99, 97, 102, 233);
+$m->set(code => $latin);
+is($m->get('code'), 'café', 'Latin-1 bytes converted to UTF-8');
+{
+    package Local::ModelTie;
+    sub TIEHASH { bless {}, shift }
+    sub FIRSTKEY { die "tied hash should not be iterated" }
+}
+tie my %tied, 'Local::ModelTie';
+ok(!eval { $a->create_data_model('tied', \%tied); 1 }, 'tied hash rejected');
+like($@, qr/plain hash reference/, 'no tied iteration');
 ok(!eval { $m->set(new_key => 1); 1 }, 'unknown set key');
 ok(!eval { $m->get('new_key'); 1 }, 'unknown get key');
 ok(!eval { $a->create_data_model('status', {}); 1 }, 'duplicate model');

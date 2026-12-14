@@ -871,7 +871,7 @@ Two contexts may use the same model name without sharing values.
 
 C<set($key, $value)> returns true if the value changed. C<get($key)>
 returns a copy. Only changed values are marked dirty. Neither method
-updates or renders the context. RML can read these values but cannot
+updates, renders or switches the native window. RML can read these values but cannot
 write to them. Call these methods outside callbacks.
 
 Names start with an ASCII letter and contain only ASCII letters,

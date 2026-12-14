@@ -280,7 +280,13 @@ static bool model_value(pTHX_ SV* sv, Rml::Variant& out) {
 
 static ScalarModel* checked_model(pTHX_ SV* self) {
     require_outside_callback(aTHX);
-    return checked(aTHX_ self, Kind::DataModel)->model;
+    require_runtime(aTHX);
+    auto* h = find_handle(aTHX_ self);
+    if (!h || h->kind != Kind::DataModel)
+        croak("Invalid or expired RmlUi data model handle");
+    // Reading a value or marking a root dirty does not touch the DOM or
+    // GL resources. Do not switch windows for a data-only operation.
+    return h->model;
 }
 
 static Rml::Element* element(pTHX_ SV* self) {
