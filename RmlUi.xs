@@ -121,6 +121,8 @@ Rml::DataVariable ModelDefinition::Child(void* ptr, const Rml::DataAddressEntry&
 
 struct NativeModel {
     Rml::DataModelHandle native;
+    Rml::String name;
+    std::unordered_map<Rml::String, UV> event_tokens;
     // Roots stay at stable addresses until their context is destroyed.
     std::unordered_map<Rml::String, ModelNode> values;
 };
@@ -149,6 +151,7 @@ static UV serial = 0;
 static std::unordered_map<Rml::String, UV> contexts;
 static std::unordered_map<UV, Handle> handles;
 static unsigned callback_depth = 0;
+static unsigned model_callback_depth = 0;
 static unsigned renderer_depth = 0;
 static unsigned system_depth = 0;
 static Rml::Event* active_event = nullptr;
@@ -156,6 +159,17 @@ static SV* active_event_snapshot = nullptr;
 static bool shutting_down = false;
 static SV* pending_error = nullptr;
 static std::vector<UV> detached_listeners;
+
+// Called only after native context destruction. The Perl boundary releases
+// the closures after the native stack unwinds, just like DOM listeners.
+static void release_context_models(UV generation) {
+    auto it = data_models.find(generation);
+    if (it == data_models.end()) return;
+    for (const auto& model : it->second)
+        for (const auto& action : model.second->event_tokens)
+            detached_listeners.push_back(action.second);
+    data_models.erase(it);
+}
 
 static bool owns_runtime(pTHX) {
     return owner_thread
@@ -168,6 +182,8 @@ static bool owns_runtime(pTHX) {
 static void require_runtime(pTHX) {
     if (!owns_runtime(aTHX))
         croak("RmlUi is not initialized in this interpreter");
+    if (model_callback_depth)
+        croak("RmlUi operations from a data model callback must be deferred");
     if (renderer_depth)
         croak("RmlUi cannot be entered from a renderer callback");
     if (system_depth)
@@ -485,6 +501,87 @@ static SV* model_to_sv(pTHX_ const ModelNode& node) {
     }
 }
 
+// Native expression arguments are copied, never exposed as Variant pointers.
+static SV* model_argument(pTHX_ const Rml::Variant& value) {
+    if (value.GetType() == Rml::Variant::INT64) {
+        const auto n = value.Get<int64_t>();
+        if (sizeof(IV) >= 8 || (n >= INT32_MIN && n <= INT32_MAX))
+            return newSViv(static_cast<IV>(n));
+        return text_sv(aTHX_ value.Get<Rml::String>());
+    }
+    if (value.GetType() == Rml::Variant::UINT64) {
+        const auto n = value.Get<uint64_t>();
+        if (sizeof(UV) >= 8 || n <= UINT32_MAX)
+            return newSVuv(static_cast<UV>(n));
+        return text_sv(aTHX_ value.Get<Rml::String>());
+    }
+    return event_value(aTHX_ value);
+}
+
+static void invoke_perl_event(UV token, const Rml::String& context_name,
+        UV generation, Rml::Event& event, const Rml::VariantList* arguments) {
+    if (shutting_down || pending_error)
+        return;
+#ifdef MULTIPLICITY
+    dTHXa(owner_interp);
+#else
+    dTHX;
+#endif
+    dSP;
+    ENTER;
+    SAVETMPS;
+    HV* snapshot = newHV();
+    hv_stores(snapshot, "type", text_sv(aTHX_ event.GetType()));
+    const char* phase = "none";
+    switch (event.GetPhase()) {
+        case Rml::EventPhase::Capture: phase = "capture"; break;
+        case Rml::EventPhase::Target: phase = "target"; break;
+        case Rml::EventPhase::Bubble: phase = "bubble"; break;
+        default: break;
+    }
+    hv_stores(snapshot, "phase", newSVpv(phase, 0));
+    hv_stores(snapshot, "target",
+        event_element(aTHX_ context_name, generation, event.GetTargetElement()));
+    hv_stores(snapshot, "current_target",
+        event_element(aTHX_ context_name, generation, event.GetCurrentElement()));
+    HV* parameters = newHV();
+    for (const auto& pair : event.GetParameters()) {
+        hv_store_ent(parameters, sv_2mortal(text_sv(aTHX_ pair.first)),
+            event_value(aTHX_ pair.second), 0);
+    }
+    hv_stores(snapshot, "parameters", newRV_noinc(reinterpret_cast<SV*>(parameters)));
+    PUSHMARK(SP);
+    XPUSHs(sv_2mortal(newSVuv(token)));
+    SV* event_object = sv_2mortal(newRV_noinc(reinterpret_cast<SV*>(snapshot)));
+    sv_bless(event_object, gv_stashpv("RmlUi::Event", GV_ADD));
+    XPUSHs(event_object);
+    if (arguments) {
+        for (const auto& value : *arguments)
+            XPUSHs(sv_2mortal(model_argument(aTHX_ value)));
+    }
+    PUTBACK;
+    auto* previous_event = active_event;
+    auto* previous_snapshot = active_event_snapshot;
+    active_event = &event;
+    active_event_snapshot = reinterpret_cast<SV*>(snapshot);
+    ++callback_depth;
+    if (arguments) ++model_callback_depth;
+    call_pv("RmlUi::_invoke_event", G_DISCARD | G_EVAL);
+    SPAGAIN;
+    if (SvROK(ERRSV) || SvTRUE(ERRSV)) {
+        if (!pending_error)
+            pending_error = newSVsv(ERRSV);
+        sv_setsv(ERRSV, &PL_sv_undef);
+    }
+    active_event = previous_event;
+    active_event_snapshot = previous_snapshot;
+    PUTBACK;
+    FREETMPS;
+    LEAVE;
+    if (arguments) --model_callback_depth;
+    --callback_depth;
+}
+
 class PerlListener final : public Rml::EventListener {
 public:
     UV token;
@@ -507,62 +604,9 @@ public:
     }
 
     void ProcessEvent(Rml::Event& event) override {
-        if (shutting_down || pending_error)
-            return;
-#ifdef MULTIPLICITY
-        dTHXa(owner_interp);
-#else
-        dTHX;
-#endif
-        dSP;
-        ENTER;
-        SAVETMPS;
-        HV* snapshot = newHV();
-        hv_stores(snapshot, "type", text_sv(aTHX_ event.GetType()));
-        const char* phase = "none";
-        switch (event.GetPhase()) {
-            case Rml::EventPhase::Capture: phase = "capture"; break;
-            case Rml::EventPhase::Target: phase = "target"; break;
-            case Rml::EventPhase::Bubble: phase = "bubble"; break;
-            default: break;
-        }
-        hv_stores(snapshot, "phase", newSVpv(phase, 0));
-        hv_stores(snapshot, "target",
-            event_element(aTHX_ context_name, generation, event.GetTargetElement()));
-        hv_stores(snapshot, "current_target",
-            event_element(aTHX_ context_name, generation, event.GetCurrentElement()));
-        HV* parameters = newHV();
-        for (const auto& pair : event.GetParameters()) {
-            hv_store_ent(parameters, sv_2mortal(text_sv(aTHX_ pair.first)),
-                event_value(aTHX_ pair.second), 0);
-        }
-        hv_stores(snapshot, "parameters", newRV_noinc(reinterpret_cast<SV*>(parameters)));
-        PUSHMARK(SP);
-        XPUSHs(sv_2mortal(newSVuv(token)));
-        SV* event_object = sv_2mortal(newRV_noinc(reinterpret_cast<SV*>(snapshot)));
-        sv_bless(event_object, gv_stashpv("RmlUi::Event", GV_ADD));
-        XPUSHs(event_object);
-        PUTBACK;
-        auto* previous_event = active_event;
-        auto* previous_snapshot = active_event_snapshot;
-        active_event = &event;
-        active_event_snapshot = reinterpret_cast<SV*>(snapshot);
-        ++callback_depth;
-        // The callback may remove this listener. Do not access any members
-        // after calling Perl: OnDetach may already have deleted this object.
-        call_pv("RmlUi::_invoke_event", G_DISCARD | G_EVAL);
-        SPAGAIN;
-        if (SvROK(ERRSV) || SvTRUE(ERRSV)) {
-            if (!pending_error)
-                pending_error = newSVsv(ERRSV);
-            sv_setsv(ERRSV, &PL_sv_undef);
-        }
-        active_event = previous_event;
-        active_event_snapshot = previous_snapshot;
-        PUTBACK;
-        FREETMPS;
-        LEAVE;
-        --callback_depth;
+        // OnDetach may delete this listener during Perl dispatch. The
+        // shared dispatch routine does not access it after calling Perl.
+        invoke_perl_event(token, context_name, generation, event, nullptr);
     }
 };
 
@@ -1391,7 +1435,7 @@ _close_selected_window()
                 NativeWindow::DetachContext(context);
                 const UV generation = contexts.at(name);
                 Rml::RemoveContext(name);
-                data_models.erase(generation);
+                release_context_models(generation);
                 contexts.erase(name);
             }
             // This releases unused managers, including shared font resources.
@@ -1561,6 +1605,42 @@ DESTROY(self)
         }
 
 MODULE = RmlUi PACKAGE = RmlUi::DataModel
+
+void
+_bind_event_callback(self, name, token)
+    SV* self
+    SV* name
+    UV token
+    CODE:
+        {
+            auto* model = checked_model(aTHX_ self);
+            auto* h = find_handle(aTHX_ self);
+            const char* failure = nullptr;
+            {
+                if (!model_key(name) || !model_name(SvPVX(name), SvCUR(name), true)) {
+                    failure = "Invalid or reserved data event name";
+                } else {
+                    const Rml::String action(SvPVX(name), SvCUR(name));
+                    if (model->values.count(action) || model->event_tokens.count(action)) {
+                        failure = "Duplicate data event or variable name";
+                    } else {
+                        const auto context_name = h->context;
+                        const UV generation = h->generation;
+                        auto constructor = Rml::GetContext(context_name)->GetDataModel(model->name);
+                        if (!constructor || !constructor.BindEventCallback(action,
+                                [token, context_name, generation](Rml::DataModelHandle,
+                                    Rml::Event& event, const Rml::VariantList& args) {
+                                    invoke_perl_event(token, context_name, generation, event, &args);
+                                })) {
+                            failure = "Cannot bind native data event";
+                        } else {
+                            model->event_tokens.emplace(action, token);
+                        }
+                    }
+                }
+            }
+            if (failure) croak("%s", failure);
+        }
 
 bool
 set(self, key, value)
@@ -1740,6 +1820,7 @@ create_data_model(self, name, values)
                                 if (failure) {
                                     context->RemoveDataModel(model_name_string);
                                 } else {
+                                    model->name = model_name_string;
                                     model->native = constructor.GetModelHandle();
                                     model->native.DirtyAllVariables();
                                     auto* ptr = model.get();
@@ -1891,7 +1972,7 @@ close(self)
             const UV generation = h->generation;
             NativeWindow::DetachContext(Rml::GetContext(name));
             Rml::RemoveContext(name);
-            data_models.erase(generation);
+            release_context_models(generation);
             contexts.erase(name);
         }
 

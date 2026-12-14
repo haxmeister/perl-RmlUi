@@ -96,10 +96,10 @@ sub _system_call {
 }
 
 sub _invoke_event {
-    my ($token, $event) = @_;
+    my ($token, $event, @args) = @_;
     my $callback = $callbacks{$token};
     local $_in_event = 1;
-    $callback->($event) if $callback;
+    $callback->($event, @args) if $callback;
     return;
 }
 
@@ -165,6 +165,29 @@ sub _add_listener {
         die $error;
     }
     return $token;
+}
+
+# Model callbacks share the listener token space and lifetime registry.
+sub _bind_model_event {
+    my ($self, $name, $callback) = @_;
+    die "Expected a data event name" unless @_ == 3 && defined $name && !ref($name);
+    die "Expected a CODE reference" unless ref($callback) eq 'CODE';
+    my $token = ++$next_listener;
+    $callbacks{$token} = $callback;
+    my ($ok, $error);
+    {
+        local $@;
+        $ok = eval {
+            _native_call(\&RmlUi::DataModel::_bind_event_callback, $self, "$name", $token);
+            1;
+        };
+        $error = $@ unless $ok;
+    }
+    unless ($ok) {
+        delete $callbacks{$token};
+        die $error;
+    }
+    return;
 }
 
 sub _dispatch {
@@ -464,6 +487,7 @@ sub window {
 
 package RmlUi::DataModel;
 our @ISA = ('RmlUi::_Handle');
+sub bind_event_callback { RmlUi::_bind_model_event(@_) }
 
 package RmlUi::Window;
 
@@ -911,6 +935,34 @@ separately. Each create or set call accepts at most 100,000 value
 nodes, nested at most 32 levels below a root value. Invalid data
 leaves the old value unchanged. Native struct-member reflection
 is not available for these dynamic records.
+
+Register named event callbacks before loading the RML that uses them:
+
+    $model->bind_event_callback(select_item => sub {
+        my ($event, $name) = @_;
+        RmlUi::defer(sub {
+            $model->set(message => $name);
+        });
+    });
+
+    # RML:
+    # <button data-event-click="select_item('First')">Select</button>
+
+The first argument is an RmlUi::Event, followed by the values from the
+RML expression. Arguments are copies. Unsupported native value types
+become undef. A callback name must follow the variable name rules and
+cannot be used twice or match a root variable. RML calls registered
+names; it cannot run arbitrary Perl code.
+
+Use RmlUi::defer for all model, DOM, window and context operations
+from these callbacks. Event methods such as stop_propagation can be
+called during the event. A callback error is raised after native
+dispatch returns; queued deferred work is discarded on error.
+
+Callbacks belong to the model's context and survive document reload
+and dropped model handles. They are released when the context closes
+or the runtime shuts down. There is no callback removal or replacement
+method yet.
 
 Dropping a model handle does not remove the model. Closing its context
 or shutting down RmlUi makes the handle invalid. There is no public

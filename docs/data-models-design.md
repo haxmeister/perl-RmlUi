@@ -1,6 +1,6 @@
 # Native data models: proposed Perl API
 
-Status: experimental scalar and structural implementation on the development branch. Later checkpoints remain design proposals; the API is not released.
+Status: experimental scalar, structural and named event implementation on the development branch. Later checkpoints remain design proposals; the API is not released.
 
 ## Goal
 
@@ -61,7 +61,7 @@ larger exact values. Fractional numbers use native double precision;
 upstream text formatting can round them for display. Names use ASCII
 letters, digits and underscores, starting with a letter; variable names
 must also avoid upstream reserved names. Set returns whether the value
-changed. All keys are fixed. No public model removal, callbacks or writable bindings yet.
+changed. All keys are fixed. No public model removal or writable bindings yet.
 
 ## Native implementation options
 
@@ -99,6 +99,23 @@ native member reflection, which has no instance pointer.
 
 See Source/Core/DataModel.cpp and Source/Core/DataViewDefault.cpp in
 RmlUi 6.3 for the address and structural-view implementation.
+
+## Named event checkpoint
+
+Use model->bind_event_callback(name => sub { ... }) before loading RML.
+The callback takes an RmlUi::Event followed by copied expression
+arguments. Register a name once; do not reuse a root variable name.
+Native BindEventCallback captures only a token and context identity.
+Perl closures stay in the existing listener registry. Context close
+queues their tokens for release after native teardown; shutdown clears
+the registry after native shutdown. No Perl refcounts are changed
+inside native model destruction.
+
+Share the existing event snapshot and exception boundary. While a
+named callback runs, only active event methods and non-mutating
+handle validity checks are supported. Defer model, DOM, context and
+window operations using RmlUi::defer. Callback exceptions propagate
+after dispatch returns, and discard the deferred queue.
 
 ## Ownership and error handling
 
