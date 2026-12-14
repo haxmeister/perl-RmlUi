@@ -18,6 +18,22 @@ Treat input from users or remote systems as text unless you have checked
 it for safe use as markup. Use append_text for plain text instead of
 building RML strings from unchecked input.
 
+### Data models
+
+Only load RML from sources you trust. A document can read its model
+values, call registered event callbacks and change values you mark
+writable. Do not put secrets into a model just because a value is
+read-only. Read-only means the document cannot change that value.
+
+Check callback arguments and writable values before using them for
+file access, commands, network requests or other sensitive actions.
+A callback name is not a permission check. Use ordinary text bindings
+for user text. Do not put unchecked text into data-rml, which parses
+markup, or into bindings that control resource paths or styles.
+
+Model input limits guard against deep or circular Perl structures.
+They do not limit the total memory or CPU time used by a document.
+
 Keep Alien::RmlUi, Alien::LunaSVG, Alien::FreeType and Alien::SDL3::Native
 up to date. RmlUi also includes a copy of stb_image for raster images.
 

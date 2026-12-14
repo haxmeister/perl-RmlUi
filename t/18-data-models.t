@@ -48,6 +48,11 @@ is($progress->get_inner_rml, '0%', 'no implicit context update');
 is($m->get('progress'), 100, 'get sees latest value');
 $a->update;
 is($text->get_inner_rml, 'café', 'Unicode reaches native text');
+$m->set(message => '<button id="injected">Unsafe</button>');
+$a->update;
+ok(!$da->get_element_by_id('injected'), 'text binding does not parse supplied markup');
+$m->set(message => 'café');
+$a->update;
 is($progress->get_inner_rml, '100%', 'text updated');
 is($fill->get_property('width'), '100%', 'style updated');
 isnt($complete->get_property('display'), 'none', 'condition updated');
@@ -88,6 +93,13 @@ is($m->get('code'), '007', 'string flag wins over numeric flag');
 my $latin = pack('C*', 99, 97, 102, 233);
 $m->set(code => $latin);
 is($m->get('code'), 'café', 'Latin-1 bytes converted to UTF-8');
+for my $bad ("\x{d800}", "\x{110000}") {
+    ok(!eval { $m->set(code => $bad); 1 }, 'non-Unicode code point rejected');
+}
+is($m->get('code'), 'café', 'invalid Unicode leaves previous value intact');
+my $big = 9007199254740991;
+ok($m->set(code => $big), 'safe large number accepted on all Perl builds');
+ok($m->get('code') == $big, 'large number round trips without truncation');
 {
     package Local::ModelTie;
     sub TIEHASH { bless {}, shift }

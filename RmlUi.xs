@@ -420,8 +420,8 @@ static bool model_value(pTHX_ SV* sv, Rml::Variant& out) {
                 }
             }
         }
-        // Native markup and text processing use NUL-terminated strings.
-        if (s.find('\0') != Rml::String::npos) return false;
+        // Apply the same Unicode and NUL rules to both write paths.
+        if (!model_native_text(s)) return false;
         out = std::move(s);
         return true;
     }
@@ -615,8 +615,20 @@ static SV* model_to_sv(pTHX_ const ModelNode& node) {
     }
     const auto& value = node.scalar;
     switch (value.GetType()) {
-        case Rml::Variant::INT64: return newSViv(static_cast<IV>(value.Get<int64_t>()));
-        case Rml::Variant::UINT64: return newSVuv(static_cast<UV>(value.Get<uint64_t>()));
+        case Rml::Variant::INT64: {
+            const auto n = value.Get<int64_t>();
+            // Stored integers fit in the exact double range. Use an NV
+            // instead of truncating on a Perl with 32-bit integers.
+            if (sizeof(IV) < 8 && (n < INT32_MIN || n > INT32_MAX))
+                return newSVnv(static_cast<NV>(n));
+            return newSViv(static_cast<IV>(n));
+        }
+        case Rml::Variant::UINT64: {
+            const auto n = value.Get<uint64_t>();
+            if (sizeof(UV) < 8 && n > UINT32_MAX)
+                return newSVnv(static_cast<NV>(n));
+            return newSVuv(static_cast<UV>(n));
+        }
         default: return event_value(aTHX_ value);
     }
 }

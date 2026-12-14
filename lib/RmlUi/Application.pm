@@ -3,7 +3,7 @@ package RmlUi::Application;
 use strict;
 use warnings;
 
-our $VERSION = '0.06';
+our $VERSION = '0.07';
 use Carp qw(croak);
 
 sub new {

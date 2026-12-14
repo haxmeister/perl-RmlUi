@@ -186,6 +186,79 @@ with a multi-window application. Use the lower-level API instead.
 
 Run `perl -Mblib examples/multi-window.pl` to try the example.
 
+## Data models (new in 0.07)
+
+A data model lets RML display values from Perl. You can update a value
+without finding or changing each element by hand. RmlUi updates the
+bound parts of the document during the next context update.
+
+```perl
+my $model = $context->create_data_model('status', {
+    message => 'Ready',
+    items => [{ name => 'First' }, { name => 'Second' }],
+});
+
+my $doc = $context->load_document_from_string(<<'RML');
+<rml><body data-model="status">
+    <div>{{message}}</div>
+    <div data-for="item : items">{{item.name}}</div>
+</body></rml>
+RML
+$doc->show;
+$model->set(message => 'Done');
+$context->update;
+$context->render;
+```
+
+Create the model before loading its document. Each context has its
+own models, including when there are several native windows.
+`get($key)` returns a copy; `set($key, $value)` replaces a value
+and returns true if it changed. Hashes and arrays are copied too.
+
+### Respond to input
+
+Register a named Perl callback before loading the RML:
+
+```perl
+$model->bind_event_callback(select_item => sub {
+    my ($event, $name) = @_;
+    RmlUi::defer(sub { $model->set(message => $name) });
+});
+```
+
+Then use the name in RML:
+
+```html
+<button data-event-click="select_item('First')">Select</button>
+```
+
+Use `RmlUi::defer` to read or change models or the interface from
+a callback. It runs after native event dispatch finishes.
+
+### Let a form change a value
+
+Values are read-only from RML unless you allow writes:
+
+```perl
+my $settings = $context->create_data_model('settings', {
+    username => '',
+}, { writable => ['username'] });
+```
+
+```html
+<body data-model="settings">
+    <input type="text" data-value="username"/>
+    <div>Hello, {{username}}</div>
+</body>
+```
+
+Read the latest value with `$settings->get('username')` after the
+native event returns. Use trusted RML and check values before taking
+sensitive actions. Closing a context releases its models and callbacks.
+See `perldoc RmlUi` for supported types, limits and lifetime rules.
+
+Run `perl -Mblib examples/data-model.pl` to try a complete example.
+
 ## Using your own event loop
 
 RmlUi does not require a specific Perl event loop. For native windows,

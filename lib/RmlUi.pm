@@ -7,7 +7,7 @@ use Scalar::Util qw(blessed looks_like_number refaddr);
 use File::Basename qw(dirname);
 use File::Spec;
 
-our $VERSION = '0.06';
+our $VERSION = '0.07';
 XSLoader::load(__PACKAGE__, $VERSION);
 
 my $font_dir = File::Spec->catdir(dirname(File::Spec->rel2abs(__FILE__)), 'RmlUi', 'fonts');
@@ -874,7 +874,7 @@ Use C<is_valid> to check whether the object still exists. Other methods
 throw an error if a handle has expired or is not genuine. Missing
 elements, attributes and unknown properties return undef.
 
-=head2 Native data models (experimental)
+=head2 Native data models
 
 Create a model before loading the document that uses it:
 
@@ -890,8 +890,15 @@ Create a model before loading the document that uses it:
     $context->update;
     $context->render;
 
+A data model holds the values that a document uses. Change a value in
+Perl and RmlUi updates the parts of the document that use it on the
+next context update. You do not need to find each element yourself.
+
 Use standard RmlUi data binding in RML. A model belongs to one context.
 Two contexts may use the same model name without sharing values.
+Create the model with C<create_data_model($name, \%values, \%options)>.
+The options hash is optional. Use C<is_valid> to check whether a
+model handle is still live.
 
 C<set($key, $value)> returns true if the value changed. C<get($key)>
 returns a copy. Perl C<set> marks only changed values dirty. Neither
@@ -911,8 +918,10 @@ booleans and come back as 0 or 1. Older Perls can use numbers 0 and 1.
 Numbers with a fraction are stored as doubles. Integers outside
 -9007199254740991 to 9007199254740991 are rejected because RmlUi uses
 doubles in expressions. For larger exact values, use strings.
-Text must not contain NUL bytes. Undef, tied or magical values, blessed
-objects and nonfinite numbers are not supported.
+Text must contain valid Unicode and no NUL bytes. Byte strings use
+Latin-1. Undef, tied or magical values, blessed objects and infinite
+or NaN numbers are not supported. On a Perl build with 32-bit integers,
+large supported integers may come back as exact floating-point numbers.
 
 You can also use plain hashes and arrays:
 
@@ -931,11 +940,13 @@ shrink, and C<items.size> gives the current length. Keep the nested
 keys and types used by your RML consistent when replacing a value.
 
 Hash keys follow the same rules as root variable names. Arrays must
-not have holes. Cycles are rejected; shared references are copied
-separately. Each create or set call accepts at most 100,000 value
-nodes, nested at most 32 levels below a root value. Invalid data
-leaves the old value unchanged. Native struct-member reflection
-is not available for these dynamic records.
+not have holes. A reference must not point back to itself, directly
+or through other references. Shared references are copied separately.
+Each create or set call accepts at most 100,000 values, nested at
+most 32 levels below a root value. These are per-call limits, not
+limits on the total memory used by a model. Invalid data leaves the
+old value unchanged. The native fixed-struct member listing API is
+not available for these dynamic hashes.
 
 =head3 Writable values
 
@@ -1018,6 +1029,20 @@ method yet.
 Dropping a model handle does not remove the model. Closing its context
 or shutting down RmlUi makes the handle invalid. There is no public
 method to remove a model yet.
+
+=head3 Safe use
+
+Only load documents and themes you trust. The text binding
+C<{{message}}> displays text. C<data-rml> instead reads its value
+as markup; never use it with unchecked user or network input.
+Bindings to paths and styles also need trusted or checked values.
+Registered callbacks can perform real application actions. Check
+their arguments and permissions before doing anything sensitive.
+
+See the RmlUi data binding guide at
+L<https://mikke89.github.io/RmlUiDoc/pages/data_bindings.html>
+for the native markup rules. Try C<examples/data-model.pl> for a
+working example with a list, form input and named callbacks.
 
 =head2 RmlUi::Context
 

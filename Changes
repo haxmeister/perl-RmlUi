@@ -1,5 +1,18 @@
 Revision history for RmlUi
 
+0.07  (unreleased)
+    - Expose native RmlUi data models for scalars, hashes and arrays.
+    - Update text, styles, conditions and lists through native RML bindings.
+    - Add get and set with copied values and per-root dirty tracking.
+    - Add named event callbacks with copied arguments and deferred errors.
+    - Allow explicit writable roots for native form and event bindings.
+    - Keep models and callbacks owned by their own context, including
+      independent native windows, context reuse and runtime shutdown.
+    - Validate value types, Unicode, numeric range and nested input limits.
+    - Add headless and native multi-window regression tests, including
+      actual rendered pixel checks and a separate ASan/UBSan CI job.
+    - Add a data-model example, API documentation and safe-use guidance.
+
 0.06  2026-12-06
     - Require Alien::RmlUi 0.04 for native SVG rendering through LunaSVG.
     - Support SVG files, inline SVG and RCSS SVG decorators.

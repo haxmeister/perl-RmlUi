@@ -1,6 +1,6 @@
 # Native data models: proposed Perl API
 
-Status: experimental scalar, structural, named event and writable implementation on the development branch. Later checkpoints remain design proposals; the API is not released.
+Status: implementation checkpoints and sanitizer CI passed on the development branch. Preparing the 0.07 release; not yet published.
 
 ## Goal
 
@@ -134,7 +134,7 @@ reentrancy guards. Do not croak across live C++ RAII objects.
 Initially omit explicit model removal from the public API; context
 ownership is enough and avoids unloading a model under a live document.
 
-## Later checkpoints
+## Implemented checkpoints
 
 1. Read-only scalar models and headless tests.
 2. Nested records and arrays, including native data-for views; updates
@@ -196,6 +196,14 @@ this job. LeakSanitizer is disabled because a normal Perl executable and
 its dependencies may retain allocations at exit. This job checks
 instrumented memory accesses and undefined behavior; it does not prove
 the absence of leaks or errors inside uninstrumented libraries.
+
+## Final review
+
+Use the same Unicode scalar validation for Perl values and native
+writes. Text interpolation calls ElementText::SetText upstream; data-rml
+calls SetInnerRML and must only receive trusted markup. On a Perl with
+32-bit integers, use an exact NV when a stored integer would otherwise
+truncate. The normal CI matrix does not exercise a 32-bit Perl build.
 
 ## Acceptance tests
 
