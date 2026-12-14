@@ -51,9 +51,16 @@ using NodeType = Rml::DataVariableType;
 
 struct ModelNode {
     NodeType type = NodeType::Scalar;
+    bool writable = false;
     Rml::Variant scalar;
     std::unordered_map<Rml::String, std::unique_ptr<ModelNode>> members;
     std::vector<std::unique_ptr<ModelNode>> items;
+
+    void set_writable(bool enabled) {
+        writable = enabled;
+        for (auto& entry : members) entry.second->set_writable(enabled);
+        for (auto& item : items) item->set_writable(enabled);
+    }
 
     bool equals(const ModelNode& other) const {
         if (type != other.type) return false;
@@ -73,6 +80,74 @@ struct ModelNode {
     }
 };
 
+// Native writes must not enter Perl. Validate text bytes and numbers
+// here, before modifying the native-owned scalar. UTF-8 excludes
+// overlong encodings, surrogate code points and values above U+10FFFF.
+static bool model_native_text(const Rml::String& text) {
+    const auto* bytes = reinterpret_cast<const unsigned char*>(text.data());
+    for (size_t i = 0; i < text.size();) {
+        unsigned c = bytes[i++];
+        if (!c) return false;
+        if (c < 0x80) continue;
+        unsigned count, code, minimum;
+        if (c >= 0xc2 && c <= 0xdf) {
+            count = 1; code = c & 0x1f; minimum = 0x80;
+        } else if (c >= 0xe0 && c <= 0xef) {
+            count = 2; code = c & 0x0f; minimum = 0x800;
+        } else if (c >= 0xf0 && c <= 0xf4) {
+            count = 3; code = c & 0x07; minimum = 0x10000;
+        } else return false;
+        if (count > text.size() - i) return false;
+        for (unsigned j = 0; j < count; ++j) {
+            c = bytes[i++];
+            if ((c & 0xc0) != 0x80) return false;
+            code = (code << 6) | (c & 0x3f);
+        }
+        if (code < minimum || code > 0x10ffff ||
+            (code >= 0xd800 && code <= 0xdfff)) return false;
+    }
+    return true;
+}
+
+static bool model_native_value(const Rml::Variant& input, Rml::Variant& out) {
+    constexpr int64_t limit = INT64_C(9007199254740991);
+    switch (input.GetType()) {
+        case Rml::Variant::BOOL:
+            out = input.Get<bool>(); return true;
+        case Rml::Variant::STRING: {
+            const auto& s = input.GetReference<Rml::String>();
+            if (!model_native_text(s)) return false;
+            out = s; return true;
+        }
+        case Rml::Variant::CHAR:
+            out = int64_t(input.Get<char>()); return true;
+        case Rml::Variant::BYTE:
+            out = uint64_t(input.Get<Rml::byte>()); return true;
+        case Rml::Variant::INT:
+            out = int64_t(input.Get<int>()); return true;
+        case Rml::Variant::UINT:
+            out = uint64_t(input.Get<unsigned int>()); return true;
+        case Rml::Variant::INT64: {
+            const auto n = input.Get<int64_t>();
+            if (n < -limit || n > limit) return false;
+            out = n; return true;
+        }
+        case Rml::Variant::UINT64: {
+            const auto n = input.Get<uint64_t>();
+            if (n > uint64_t(limit)) return false;
+            out = n; return true;
+        }
+        case Rml::Variant::FLOAT:
+        case Rml::Variant::DOUBLE: {
+            const auto n = input.Get<double>();
+            if (!std::isfinite(n) || (std::floor(n) == n &&
+                (n < -double(limit) || n > double(limit)))) return false;
+            out = n; return true;
+        }
+        default: return false;
+    }
+}
+
 // RmlUi 6.3 resolves a DataAddress from the root on each access.
 // Only the root pointer is retained by the model. Child pointers are
 // borrowed for the duration of a native lookup, not stored in views.
@@ -85,7 +160,16 @@ public:
         out = node->scalar;
         return true;
     }
-    bool Set(void*, const Rml::Variant&) override { return false; }
+    bool Set(void* ptr, const Rml::Variant& input) override {
+        auto* node = static_cast<ModelNode*>(ptr);
+        if (!node->writable || node->type != NodeType::Scalar) return false;
+        Rml::Variant next;
+        if (!model_native_value(input, next)) return false;
+        if (node->scalar != next) node->scalar = std::move(next);
+        // Upstream treats true as success and dirties the root itself,
+        // including on an equal assignment. False means assignment failed.
+        return true;
+    }
     int Size(void* ptr) override {
         auto* node = static_cast<ModelNode*>(ptr);
         return node->type == NodeType::Array ? int(node->items.size()) : 0;
@@ -413,6 +497,42 @@ static bool model_tree(pTHX_ SV* sv, ModelNode& out, ModelCopy& copy, unsigned d
     } else return false;
     copy.ancestors.pop_back();
     return true;
+}
+
+// Parse an optional plain options hash before creating any native model.
+static const char* model_options(pTHX_ SV* options, NativeModel& model) {
+    if (SvMAGICAL(options)) return "Invalid data model options";
+    if (!SvOK(options)) return nullptr;
+    if (!SvROK(options) || SvTYPE(SvRV(options)) != SVt_PVHV ||
+        SvOBJECT(SvRV(options)) || SvMAGICAL(SvRV(options)))
+        return "Data model options must be a plain hash reference";
+    auto* hash = reinterpret_cast<HV*>(SvRV(options));
+    hv_iterinit(hash);
+    while (HE* entry = hv_iternext(hash)) {
+        I32 length;
+        const char* key = hv_iterkey(entry, &length);
+        if (length != 8 || Rml::String(key, 8) != "writable")
+            return "Unknown data model option";
+        SV* list = hv_iterval(hash, entry);
+        if (!list || SvMAGICAL(list) || !SvROK(list) ||
+            SvTYPE(SvRV(list)) != SVt_PVAV || SvOBJECT(SvRV(list)) ||
+            SvMAGICAL(SvRV(list)))
+            return "Writable data variables must be a plain array reference";
+        auto* array = reinterpret_cast<AV*>(SvRV(list));
+        const auto last = av_len(array);
+        if (last >= 0 && size_t(last) >= model.values.size())
+            return "Too many writable data variable names";
+        for (decltype(av_len(array)) i = 0; i <= last; ++i) {
+            SV** item = av_fetch(array, i, 0);
+            if (!item || !model_key(*item))
+                return "Invalid writable data variable name";
+            auto it = model.values.find(Rml::String(SvPVX(*item), SvCUR(*item)));
+            if (it == model.values.end()) return "Unknown writable data variable";
+            if (it->second.writable) return "Duplicate writable data variable";
+            it->second.set_writable(true);
+        }
+    }
+    return nullptr;
 }
 
 static NativeModel* checked_model(pTHX_ SV* self) {
@@ -1667,6 +1787,7 @@ set(self, key, value)
                         else {
                             RETVAL = !it->second.equals(next);
                             if (RETVAL) {
+                                next.set_writable(it->second.writable);
                                 it->second = std::move(next);
                                 model->native.DirtyVariable(name);
                             }
@@ -1755,10 +1876,11 @@ set_dimensions(self, width, height)
         checked_context(aTHX_ self)->SetDimensions({width, height});
 
 SV *
-create_data_model(self, name, values)
+create_data_model(self, name, values, options = &PL_sv_undef)
     SV* self
     SV* name
     SV* values
+    SV* options
     CODE:
         require_outside_callback(aTHX);
         require_runtime(aTHX);
@@ -1799,6 +1921,7 @@ create_data_model(self, name, values)
                             }
                             model->values.emplace(Rml::String(key, size_t(length)), std::move(value));
                         }
+                        if (!failure) failure = model_options(aTHX_ options, *model);
                         if (!failure) {
                             auto constructor = context->CreateDataModel(model_name_string);
                             if (!constructor) {
@@ -1807,7 +1930,7 @@ create_data_model(self, name, values)
                                 // No map insertions or erasures after this point.
                                 for (auto& pair : model->values) {
                                     auto* value = &pair.second;
-                                    const bool bound = value->type == NodeType::Scalar
+                                    const bool bound = value->type == NodeType::Scalar && !value->writable
                                         ? constructor.BindFunc(pair.first, [value](Rml::Variant& out) {
                                             out = value->scalar;
                                         })

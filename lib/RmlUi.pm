@@ -894,9 +894,10 @@ Use standard RmlUi data binding in RML. A model belongs to one context.
 Two contexts may use the same model name without sharing values.
 
 C<set($key, $value)> returns true if the value changed. C<get($key)>
-returns a copy. Only changed values are marked dirty. Neither method
-updates, renders or switches the native window. RML can read these values but cannot
-write to them. Call these methods outside callbacks.
+returns a copy. Perl C<set> marks only changed values dirty. Neither
+method updates, renders or switches the native window. Values are
+read-only from RML unless you explicitly allow writes. Call these
+methods outside callbacks.
 
 Names start with an ASCII letter and contain only ASCII letters,
 digits and underscores. Variable names cannot be RmlUi reserved words.
@@ -935,6 +936,46 @@ separately. Each create or set call accepts at most 100,000 value
 nodes, nested at most 32 levels below a root value. Invalid data
 leaves the old value unchanged. Native struct-member reflection
 is not available for these dynamic records.
+
+=head3 Writable values
+
+To let RML change values, pass an optional hash of options:
+
+    my $model = $context->create_data_model('settings', {
+        username => '',
+        volume   => 50,
+        enabled  => 0,
+        title    => 'Settings',
+    }, { writable => [qw(username volume enabled)] });
+
+    # RML:
+    # <input type="text" data-value="username"/>
+    # <input type="range" min="0" max="100" data-value="volume"/>
+    # <input type="checkbox" value="1" data-checked="enabled"/>
+
+    my $name = $model->get('username');
+
+Only the listed roots are writable from RML. For a hash or array root,
+all its scalar children are writable, even after a Perl replacement.
+RML cannot add or remove keys or array items or replace a whole
+container. Perl can still set all declared roots.
+
+Native controls supply their own types: text and some other controls
+send strings, checkboxes send booleans, and arithmetic sends numbers.
+Use C<get> after the native call returns to read the latest value.
+The same scalar restrictions apply to native writes. Invalid writes
+are rejected, and no Perl code runs in a native setter. RmlUi marks the
+root dirty when it accepts a write, even if the value is equal.
+Call C<update> and C<render> as usual. There is no change notification
+API yet. Use ordinary RmlUi events and C<RmlUi::defer> if you need
+to read or act on a value after event dispatch.
+
+For checkboxes use C<value="1"> with numeric 0 and 1 on all Perl
+versions, or use native Perl booleans where available. A writable
+binding grants the document permission to change that model data;
+validate it in your application before taking sensitive actions.
+
+=head3 Named event callbacks
 
 Register named event callbacks before loading the RML that uses them:
 

@@ -1,6 +1,6 @@
 # Native data models: proposed Perl API
 
-Status: experimental scalar, structural and named event implementation on the development branch. Later checkpoints remain design proposals; the API is not released.
+Status: experimental scalar, structural, named event and writable implementation on the development branch. Later checkpoints remain design proposals; the API is not released.
 
 ## Goal
 
@@ -61,7 +61,7 @@ larger exact values. Fractional numbers use native double precision;
 upstream text formatting can round them for display. Names use ASCII
 letters, digits and underscores, starting with a letter; variable names
 must also avoid upstream reserved names. Set returns whether the value
-changed. All keys are fixed. No public model removal or writable bindings yet.
+changed. All keys are fixed. No public model removal yet.
 
 ## Native implementation options
 
@@ -163,6 +163,22 @@ window and explicit runtime shutdown release all remaining models.
 
 The graphical test is opt-in through RMLUI_TEST_WINDOW=1, like the
 existing window tests. No new public API is needed.
+
+## Writable checkpoint
+
+An optional third argument to create_data_model is an options hash:
+{ writable => [qw(username settings)] }. Validate all names before
+creating the native model. Default is read-only. Permission applies
+to the listed root's scalar descendants and survives Perl replacement.
+Use the existing custom VariableDefinition setter for writable roots
+and leaves, not a BindFunc setter (its void return cannot reject a write).
+Native writes copy validated scalar variants, never execute Perl, and
+return false for unsupported values or container assignments. Preserve
+native control types and normalize numeric types as for Perl scalars.
+Upstream DataControllerValue and DataExpressionInterface mark the root
+dirty after successful Set; success includes equal assignments. Do not
+add a separate change event system. Read values after native dispatch;
+use defer from callbacks.
 
 ## Acceptance tests
 
