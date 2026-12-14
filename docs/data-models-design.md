@@ -1,6 +1,6 @@
 # Native data models: proposed Perl API
 
-Status: design draft, not an implemented or released API.
+Status: experimental scalar implementation on the development branch. Later checkpoints remain design proposals; the API is not released.
 
 ## Goal
 
@@ -47,6 +47,21 @@ Perl scalar flags rather than guessing from string contents. Test Unicode,
 numeric strings, zero, empty strings, integers, floating-point numbers,
 and rejected references/nonfinite values. Do not silently round large
 integers. Decide undef and boolean semantics explicitly.
+
+## Scalar checkpoint decisions
+
+Use native strings, signed and unsigned integers, doubles and native
+booleans where the Perl version exposes them. String flags win over
+numeric flags, except for native booleans. Undef, magic, references,
+NUL text and nonfinite numbers are rejected. Restrict integers to the
+safe double range (+/- 9007199254740991), because upstream expression
+arithmetic and numeric comparison convert to double. Use strings for
+larger exact values. Fractional numbers use native double precision;
+upstream text formatting can round them for display. Names use ASCII
+letters, digits and underscores, starting with a letter; variable names
+must also avoid upstream reserved names. Set returns whether the value
+changed. All keys are fixed. No public model removal, callbacks,
+nested values or writable bindings in this checkpoint.
 
 ## Native implementation options
 

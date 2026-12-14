@@ -15,6 +15,9 @@
 #include <vector>
 #include <unordered_map>
 #include <atomic>
+#include <cstdint>
+#include <memory>
+#include <RmlUi/Core/DataModelHandle.h>
 #include <utility>
 
 #include "EXTERN.h"
@@ -41,7 +44,16 @@ public:
     void SetScissorRegion(Rml::Rectanglei) override {}
 };
 
-enum class Kind { Context, Document, Element };
+enum class Kind { Context, Document, Element, DataModel };
+
+struct ScalarModel {
+    Rml::DataModelHandle native;
+    // Root names are fixed. The map is never structurally changed after binding.
+    std::unordered_map<Rml::String, Rml::Variant> values;
+};
+
+using ContextModels = std::unordered_map<Rml::String, std::unique_ptr<ScalarModel>>;
+static std::unordered_map<UV, ContextModels> data_models;
 
 struct Handle {
     Kind kind;
@@ -49,6 +61,7 @@ struct Handle {
     UV generation;
     Rml::ObserverPtr<Rml::Element> element;
     SV* referent = nullptr; // borrowed identity; never dereferenced
+    ScalarModel* model = nullptr; // owned by the context generation
 };
 
 static HeadlessRenderer renderer;
@@ -145,7 +158,7 @@ static Handle* find_handle(pTHX_ SV* self) {
     auto ctx = contexts.find(h.context);
     if (ctx == contexts.end() || ctx->second != h.generation)
         return nullptr;
-    if (h.kind != Kind::Context) {
+    if (h.kind == Kind::Document || h.kind == Kind::Element) {
         Rml::Element* e = h.element.get();
         if (!e)
             return nullptr;
@@ -175,6 +188,101 @@ static Handle* checked(pTHX_ SV* self, Kind kind) {
 static Rml::Context* checked_context(pTHX_ SV* self) {
     return Rml::GetContext(checked(aTHX_ self, Kind::Context)->context);
 }
+static void require_outside_callback(pTHX);
+
+// Only accept plain, already materialized scalars. Do not trigger Perl
+// magic, overload, coercion or callbacks with C++ objects on the stack.
+static bool model_plain_scalar(SV* sv) {
+    return !SvMAGICAL(sv) && !SvROK(sv) && SvOK(sv);
+}
+
+static bool model_name(const char* p, size_t size, bool variable) {
+    if (!size) return false;
+    Rml::String lower;
+    lower.reserve(size);
+    for (size_t i = 0; i < size; ++i) {
+        char c = p[i];
+        if (c >= 'A' && c <= 'Z') c = char(c + ('a' - 'A'));
+        if (!(c >= 'a' && c <= 'z') &&
+            !(i && (c == '_' || (c >= '0' && c <= '9'))))
+            return false;
+        lower += c;
+    }
+    return !variable || (lower != "it" && lower != "it_index" && lower != "ev" &&
+        lower != "true" && lower != "false" && lower != "size" && lower != "literal");
+}
+
+static bool model_key(SV* sv) {
+    return model_plain_scalar(sv) && SvPOK(sv) &&
+        model_name(SvPVX(sv), SvCUR(sv), false);
+}
+
+static bool model_value(pTHX_ SV* sv, Rml::Variant& out) {
+    if (!model_plain_scalar(sv)) return false;
+#ifdef SvIsBOOL
+    if (SvIsBOOL(sv)) {
+        out = bool(SvTRUE_nomg(sv));
+        return true;
+    }
+#endif
+    // A string flag wins for dual-valued scalars. Numeric-looking strings
+    // must keep their spelling (for example, "007").
+    if (SvPOK(sv)) {
+        const char* p = SvPVX(sv);
+        const size_t n = SvCUR(sv);
+        Rml::String s;
+        if (SvUTF8(sv)) {
+            if (!is_utf8_string(reinterpret_cast<const U8*>(p), n)) return false;
+            s.assign(p, n);
+        } else {
+            // Perl byte strings represent Latin-1 code points, just as
+            // SvPVutf8 does. Do not change the original Perl scalar.
+            s.reserve(n);
+            for (size_t i = 0; i < n; ++i) {
+                const unsigned char c = static_cast<unsigned char>(p[i]);
+                if (c < 0x80) s += char(c);
+                else {
+                    s += char(0xc0 | (c >> 6));
+                    s += char(0x80 | (c & 0x3f));
+                }
+            }
+        }
+        // Native markup and text processing use NUL-terminated strings.
+        if (s.find('\0') != Rml::String::npos) return false;
+        out = std::move(s);
+        return true;
+    }
+    // RmlUi's expression evaluator uses double for arithmetic and
+    // comparisons. Refuse integer values outside its safe integer range.
+    constexpr int64_t limit = INT64_C(9007199254740991);
+    if (SvIOK(sv)) {
+        if (SvIsUV(sv)) {
+            const uint64_t n = static_cast<uint64_t>(SvUVX(sv));
+            if (n > static_cast<uint64_t>(limit)) return false;
+            out = n;
+        } else {
+            const int64_t n = static_cast<int64_t>(SvIVX(sv));
+            if (n < -limit || n > limit) return false;
+            out = n;
+        }
+        return true;
+    }
+    if (SvNOK(sv)) {
+        const double n = static_cast<double>(SvNVX(sv));
+        if (!std::isfinite(n) || (std::floor(n) == n &&
+                (n < -static_cast<double>(limit) || n > static_cast<double>(limit))))
+            return false;
+        out = n;
+        return true;
+    }
+    return false;
+}
+
+static ScalarModel* checked_model(pTHX_ SV* self) {
+    require_outside_callback(aTHX);
+    return checked(aTHX_ self, Kind::DataModel)->model;
+}
+
 static Rml::Element* element(pTHX_ SV* self) {
     return checked(aTHX_ self, Kind::Element)->element.get();
 }
@@ -737,6 +845,7 @@ static SV* shutdown_runtime() {
     contexts.clear();
     NativeWindow::RemoveAllContexts();
     Rml::Shutdown();
+    data_models.clear(); // native getters have now been destroyed
     NativeWindow::Close();
     detached_listeners.clear();
     shutting_down = false;
@@ -1131,7 +1240,9 @@ _close_selected_window()
             if (context) {
                 const auto name = context->GetName();
                 NativeWindow::DetachContext(context);
+                const UV generation = contexts.at(name);
                 Rml::RemoveContext(name);
+                data_models.erase(generation);
                 contexts.erase(name);
             }
             // This releases unused managers, including shared font resources.
@@ -1300,6 +1411,85 @@ DESTROY(self)
                 handles.erase(it);
         }
 
+MODULE = RmlUi PACKAGE = RmlUi::DataModel
+
+bool
+set(self, key, value)
+    SV* self
+    SV* key
+    SV* value
+    CODE:
+        {
+            auto* model = checked_model(aTHX_ self);
+            const char* failure = nullptr;
+            {
+                if (!model_key(key)) failure = "Invalid data variable name";
+                else {
+                    const Rml::String name(SvPVX(key), SvCUR(key));
+                    auto it = model->values.find(name);
+                    if (it == model->values.end()) failure = "Unknown data variable";
+                    else {
+                        Rml::Variant next;
+                        if (!model_value(aTHX_ value, next)) failure = "Unsupported data model scalar";
+                        else {
+                            RETVAL = it->second != next;
+                            if (RETVAL) {
+                                it->second = std::move(next);
+                                model->native.DirtyVariable(name);
+                            }
+                        }
+                    }
+                }
+            }
+            if (failure) croak("%s", failure);
+        }
+    OUTPUT:
+        RETVAL
+
+SV *
+get(self, key)
+    SV* self
+    SV* key
+    CODE:
+        {
+            auto* model = checked_model(aTHX_ self);
+            const Rml::Variant* value = nullptr;
+            if (model_key(key)) {
+                auto it = model->values.find(Rml::String(SvPVX(key), SvCUR(key)));
+                if (it != model->values.end()) value = &it->second;
+            }
+            if (!value) croak("Unknown data variable");
+            switch (value->GetType()) {
+                case Rml::Variant::INT64:
+                    RETVAL = newSViv(static_cast<IV>(value->Get<int64_t>()));
+                    break;
+                case Rml::Variant::UINT64:
+                    RETVAL = newSVuv(static_cast<UV>(value->Get<uint64_t>()));
+                    break;
+                default: RETVAL = event_value(aTHX_ *value); break;
+            }
+        }
+    OUTPUT:
+        RETVAL
+
+bool
+_test_is_dirty(self, key)
+    SV* self
+    SV* key
+    CODE:
+        {
+            auto* model = checked_model(aTHX_ self);
+            bool found = false;
+            if (model_key(key)) {
+                const Rml::String name(SvPVX(key), SvCUR(key));
+                found = model->values.count(name) != 0;
+                if (found) RETVAL = model->native.IsVariableDirty(name);
+            }
+            if (!found) croak("Unknown data variable");
+        }
+    OUTPUT:
+        RETVAL
+
 MODULE = RmlUi PACKAGE = RmlUi::Context
 
 UV
@@ -1338,6 +1528,85 @@ set_dimensions(self, width, height)
         require_outside_callback(aTHX);
         validate_dimensions(aTHX_ width, height);
         checked_context(aTHX_ self)->SetDimensions({width, height});
+
+SV *
+create_data_model(self, name, values)
+    SV* self
+    SV* name
+    SV* values
+    CODE:
+        require_outside_callback(aTHX);
+        require_runtime(aTHX);
+        if (!SvROK(values) || SvMAGICAL(values) || SvTYPE(SvRV(values)) != SVt_PVHV ||
+            SvOBJECT(SvRV(values)) || SvMAGICAL(SvRV(values)))
+            croak("Data model values must be a plain hash reference");
+        {
+            auto* hash = reinterpret_cast<HV*>(SvRV(values));
+            hv_iterinit(hash);
+            auto* h = checked(aTHX_ self, Kind::Context);
+            auto* context = Rml::GetContext(h->context);
+            const char* failure = nullptr;
+            {
+                const auto context_name = h->context;
+                const UV generation = h->generation;
+                if (!model_key(name)) {
+                    failure = "Invalid data model name";
+                } else {
+                    const Rml::String model_name_string(SvPVX(name), SvCUR(name));
+                    auto& models = data_models[generation];
+                    if (models.count(model_name_string)) {
+                        failure = "Duplicate data model name";
+                    } else {
+                        auto model = std::make_unique<ScalarModel>();
+                        while (HE* entry = hv_iternext(hash)) {
+                            I32 length;
+                            const char* key = hv_iterkey(entry, &length);
+                            if (length < 0 || !model_name(key, size_t(length), true)) {
+                                failure = "Invalid or reserved data variable name";
+                                break;
+                            }
+                            Rml::Variant value;
+                            if (!model_value(aTHX_ hv_iterval(hash, entry), value)) {
+                                failure = "Unsupported data model scalar";
+                                break;
+                            }
+                            model->values.emplace(Rml::String(key, size_t(length)), std::move(value));
+                        }
+                        if (!failure) {
+                            auto constructor = context->CreateDataModel(model_name_string);
+                            if (!constructor) {
+                                failure = "Cannot create native data model";
+                            } else {
+                                // No map insertions or erasures after this point.
+                                for (auto& pair : model->values) {
+                                    auto* value = &pair.second;
+                                    if (!constructor.BindFunc(pair.first, [value](Rml::Variant& out) {
+                                            out = *value;
+                                        })) {
+                                        failure = "Cannot bind native data variable";
+                                        break;
+                                    }
+                                }
+                                if (failure) {
+                                    context->RemoveDataModel(model_name_string);
+                                } else {
+                                    model->native = constructor.GetModelHandle();
+                                    model->native.DirtyAllVariables();
+                                    auto* ptr = model.get();
+                                    models.emplace(model_name_string, std::move(model));
+                                    Handle handle{Kind::DataModel, context_name, generation, {}};
+                                    handle.model = ptr;
+                                    RETVAL = wrap(aTHX_ std::move(handle), "RmlUi::DataModel");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (failure) croak("%s", failure);
+        }
+    OUTPUT:
+        RETVAL
 
 SV *
 load_document(self, path)
@@ -1469,8 +1738,10 @@ close(self)
             // Native destruction may invoke Perl callbacks, which may
             // release handles. Never retain a registry entry across it.
             const auto name = h->context;
+            const UV generation = h->generation;
             NativeWindow::DetachContext(Rml::GetContext(name));
             Rml::RemoveContext(name);
+            data_models.erase(generation);
             contexts.erase(name);
         }
 

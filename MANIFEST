@@ -46,5 +46,6 @@ t/14-application.t
 t/15-window-control.t
 t/16-svg.t
 t/17-multi-window.t
+t/18-data-models.t
 third_party/README.md
 third_party/stb_image.h

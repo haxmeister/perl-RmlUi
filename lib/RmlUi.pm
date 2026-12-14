@@ -216,6 +216,7 @@ sub _dispatch {
         RmlUi::Element::blur
         RmlUi::Element::set_scroll_offset
         RmlUi::Context::set_dimensions
+        RmlUi::Context::create_data_model
         RmlUi::Context::load_document
         RmlUi::Context::load_document_from_string
         RmlUi::Context::update
@@ -460,6 +461,9 @@ sub window {
     my $id = $self->_native_window_id;
     return $id ? bless({ token => $token, id => $id }, 'RmlUi::Window') : undef;
 }
+
+package RmlUi::DataModel;
+our @ISA = ('RmlUi::_Handle');
 
 package RmlUi::Window;
 
@@ -845,6 +849,48 @@ an element. Call C<close> to close a context or document.
 Use C<is_valid> to check whether the object still exists. Other methods
 throw an error if a handle has expired or is not genuine. Missing
 elements, attributes and unknown properties return undef.
+
+=head2 Native data models (experimental)
+
+Create a model before loading the document that uses it:
+
+    my $model = $context->create_data_model('status', {
+        message => 'Ready',
+        progress => 0,
+    });
+
+    my $doc = $context->load_document_from_string(
+        '<rml><body data-model="status">{{message}}</body></rml>');
+
+    $model->set(message => 'Done');
+    $context->update;
+    $context->render;
+
+Use standard RmlUi data binding in RML. A model belongs to one context.
+Two contexts may use the same model name without sharing values.
+
+C<set($key, $value)> returns true if the value changed. C<get($key)>
+returns a copy. Only changed values are marked dirty. Neither method
+updates or renders the context. RML can read these values but cannot
+write to them. Call these methods outside callbacks.
+
+Names start with an ASCII letter and contain only ASCII letters,
+digits and underscores. Variable names cannot be RmlUi reserved words.
+The set of keys is fixed when you create the model.
+
+Use plain strings or numbers. A string with a numeric value, such as
+C<'007'>, stays a string. If a scalar holds both a string and a number,
+the string wins. Perl's built-in booleans, when available, are native
+booleans and come back as 0 or 1. Older Perls can use numbers 0 and 1.
+Numbers with a fraction are stored as doubles. Integers outside
+-9007199254740991 to 9007199254740991 are rejected because RmlUi uses
+doubles in expressions. For larger exact values, use strings.
+Text must not contain NUL bytes. Undef, references, tied or magical
+values, and nonfinite numbers are not supported. Use an ordinary hash.
+
+Dropping a model handle does not remove the model. Closing its context
+or shutting down RmlUi makes the handle invalid. There is no public
+method to remove a model yet.
 
 =head2 RmlUi::Context
 
