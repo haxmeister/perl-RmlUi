@@ -121,7 +121,7 @@ ok($retry->is_valid, 'failed creation leaves name reusable');
 SKIP: {
     skip 'requires 64-bit integer Perl', 3 unless $Config{ivsize} >= 8;
     my $large = 9007199254740991;
-    ok($m->set(code => $large), 'large exact integer accepted');
+    ok(!$m->set(code => $large), 'equal large integer does not change model');
     is($m->get('code'), $large, 'no integer rounding');
     ok(!eval { $m->set(code => $large + 1); 1 }, 'unsafe integer rejected');
 }
